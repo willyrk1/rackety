@@ -586,8 +586,9 @@ function lift() {
 function follow() {
   const g = $('#ghost');
   const { x, y } = aim(drag);
-  g.style.transform = `translate(${x - g.offsetWidth / 2}px, ${y - g.offsetHeight / 2 - (drag.touch ? 14 : 10)}px)`;
-  const over = dropAt(x, y);
+  const box = ghostBox(drag);
+  g.style.transform = `translate(${box.left}px, ${box.top}px)`;
+  const over = dropAt(drag);
   document.querySelectorAll('.over').forEach((el) => el !== over && el.classList.remove('over'));
   if (over && !over.matches('.table')) over.classList.add('over');
   showCaret(over?.dataset.drop === 'rack' ? rackSpot(x, y, drag.ids) : null);
@@ -611,10 +612,34 @@ addEventListener('pointermove', (e) => {
 });
 
 const aim = (d) => ({ x: d.cx + d.dx, y: d.cy + d.dy });
-function dropAt(x, y) {
+function ghostBox(d) {
+  const { x, y } = aim(d);
+  const { offsetWidth: w, offsetHeight: h } = $('#ghost');
+  const left = x - w / 2, top = y - h / 2 - (d.touch ? 14 : 10);
+  return { left, top, right: left + w, bottom: top + h };
+}
+
+/** Where letting go would put the tiles. A group catches any tile that visibly overlaps it, not just one centred on it. */
+function dropAt(d) {
+  const { x, y } = aim(d);
   const rack = $('.rack[data-drop]');
   if (rack && y >= rack.getBoundingClientRect().top) return rack; // a little low or wide still counts
-  return document.elementFromPoint(x, y)?.closest('[data-drop]');
+  const under = document.elementFromPoint(x, y)?.closest('[data-drop]');
+  if (under?.matches('.group')) return under;
+  const g = ghostBox(d);
+  const view = $('.table').getBoundingClientRect();
+  const near = 6;
+  const enough = 0.15 * $('#ghost').firstChild.offsetWidth * (g.bottom - g.top); // of one tile
+  let best = null;
+  for (const el of document.querySelectorAll('.group[data-drop]:not(.locked)')) {
+    const r = el.getBoundingClientRect();
+    const w = Math.min(g.right, r.right + near) - Math.max(g.left, r.left - near);
+    const h = Math.min(g.bottom, r.bottom + near, view.bottom) - Math.max(g.top, r.top - near, view.top);
+    if (w <= 0 || h <= 0 || w * h < enough) continue;
+    const home = d.ids.every((id) => el.querySelector(`[data-id="${id}"]`)); // where they came from: any other group wins
+    if (!best || (best.home && !home) || (best.home === home && w * h > best.area)) best = { el, home, area: w * h };
+  }
+  return best?.el || under;
 }
 
 /** Where in the rack a drop at this point lands: the tile it goes before (null for the end) and where to draw the marker. */
@@ -680,11 +705,11 @@ function endDrag(e, cancelled) {
     if (!cancelled && !d.panning) toggle(d.id);
     return render(); // anything that arrived while the finger was down
   }
-  $('#ghost').replaceChildren();
-  showCaret(null);
   if (!cancelled) { d.cx = e.clientX; d.cy = e.clientY; }
   const { x, y } = aim(d);
-  const target = cancelled ? null : dropAt(x, y)?.dataset.drop;
+  const target = cancelled ? null : dropAt(d)?.dataset.drop;
+  $('#ghost').replaceChildren();
+  showCaret(null);
   const before = target === 'rack' ? rackSpot(x, y, d.ids).before : undefined;
   lastHtml = ''; // force a clean redraw, whatever happened during the drag
   if (target && isMyTurn() && d.ids.every((id) => currentDraft().table.flat().includes(id) || currentDraft().hand.includes(id))) moveTiles(d.ids, target, before);
