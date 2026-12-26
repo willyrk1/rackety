@@ -1,0 +1,49 @@
+# Rackety
+
+A tile-rummy game for 2 to 6 people, played in a phone or computer browser. No accounts, nothing to install.
+
+One person taps **Start a new game** and sends the link. Everyone else taps it and types their name.
+
+## Putting it online (once, about 10 minutes)
+
+### 1. Create the free database
+
+GitHub Pages only serves files, so the shared game lives in a free Firebase Realtime Database. Only you need a Google account.
+
+1. Go to <https://console.firebase.google.com> and create a project. Any name works; you can turn Analytics off.
+2. Find **Realtime Database** in the left menu (not "Firestore") and choose **Create Database**. Pick a location near you and **locked mode**.
+3. On the **Rules** tab, replace everything with the contents of [`database.rules.json`](database.rules.json) and press **Publish**.
+4. On the **Data** tab, copy the address at the top (like `https://something-default-rtdb.firebaseio.com`) and paste it between the quotes in [`config.js`](config.js).
+
+The address is not a secret. The free plan needs no credit card and allows 100 connections at once.
+
+### 2. Publish on GitHub Pages
+
+1. Create a **public** GitHub repository and push this folder to it.
+2. In the repository: **Settings → Pages → Deploy from a branch → `main` / `(root)` → Save**.
+3. A minute later it is live at `https://YOUR-NAME.github.io/REPO-NAME/`.
+
+## If someone drops out
+
+- **Lost signal, locked phone, closed browser:** open the link again. The device remembers who they are, even mid-turn.
+- **Different phone or browser:** open the link and tap your name.
+- **Someone wandered off:** tap their name to skip their turn or remove them.
+
+## House rules
+
+- 14 tiles each; first play must total 30 or more from your own tiles; one tile taken if you can't play.
+- With 5 or 6 players the set grows from 106 tiles to 160 so there are enough to go round.
+- Stars (jokers) on the table can be moved freely, as long as everything is valid when you finish.
+- If the tiles run out and everyone passes, the smallest rack wins.
+- Score: losers lose what is left on their rack (a star is 30) and the winner gains the total.
+
+## Good to know
+
+This is built for people who trust each other. Anyone with a game's link can join it, and a determined person could use browser developer tools to see other racks.
+
+## Developing
+
+`npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase. `npm test` checks the rules.
+To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
+
+`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

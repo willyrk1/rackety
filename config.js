@@ -1,0 +1,4 @@
+// Paste your Firebase Realtime Database address between the quotes (README, step 1).
+// It looks like: https://something-default-rtdb.firebaseio.com
+// This address is not a password; it is fine for it to be public.
+window.RACKETY_DB = "";

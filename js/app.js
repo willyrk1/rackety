@@ -1,0 +1,603 @@
+import * as E from './engine.js';
+import { Room, createRoom, cleanCode, dbUrl } from './net.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const app = $('#app');
+const dialog = $('#dialog');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// ---------- what this device remembers ----------
+const memory = {}; // fallback when storage is blocked (private browsing)
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('rackety.' + k)) ?? memory[k] ?? d; } catch { return memory[k] ?? d; } },
+  set(k, v) { memory[k] = v; try { localStorage.setItem('rackety.' + k, JSON.stringify(v)); } catch { /* memory only */ } },
+};
+const mySeat = (code) => store.get('games', {})[code]?.pid;
+function rememberSeat(code, pid, name) {
+  const games = store.get('games', {});
+  if (pid) games[code] = { pid, name, at: Date.now() }; else delete games[code];
+  const newest = Object.entries(games).sort((a, b) => b[1].at - a[1].at).slice(0, 5);
+  store.set('games', Object.fromEntries(newest));
+  if (name) store.set('name', name);
+}
+
+// ---------- screen state ----------
+let room = null;
+let pid = null;
+let draft = null; // this turn's unfinished arrangement: { turn, table, hand, history }
+let selected = new Set();
+let drag = null;
+let busy = false;
+let seenTurn = null;
+let seenResult = null;
+let sortBy = store.get('sort', 'color');
+
+function toast(text, cls = '') {
+  const t = $('#toast');
+  t.textContent = text;
+  t.className = 'show ' + cls;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.className = cls; }, cls ? 1500 : 3500);
+}
+
+let audio;
+function chime() {
+  if (store.get('mute', false)) return;
+  try {
+    audio ||= new AudioContext();
+    [523, 784].forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i * 0.14;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.12, at);
+      g.gain.exponentialRampToValueAtTime(0.001, at + 0.35);
+      o.connect(g).connect(audio.destination);
+      o.start(at); o.stop(at + 0.4);
+    });
+  } catch { /* sound is optional */ }
+  navigator.vibrate?.(120);
+}
+// Browsers only allow sound after a first tap.
+addEventListener('pointerdown', () => { try { audio ||= new AudioContext(); audio.resume(); } catch { /* fine */ } }, { once: true });
+
+// ---------- routing ----------
+const codeInUrl = () => cleanCode(location.hash.slice(1));
+const linkFor = (code) => `${location.origin}${location.pathname}#${code}`;
+
+function route() {
+  const code = codeInUrl();
+  if (room?.code === code) return;
+  room?.close();
+  room = null; pid = null; draft = null; seenTurn = null; seenResult = null;
+  selected.clear();
+  if (dialog.open) dialog.close();
+  if (code.length === 5 && dbUrl()) {
+    pid = mySeat(code) || null;
+    room = new Room(code, render);
+    if (pid) room.identify(pid);
+  }
+  render();
+}
+addEventListener('hashchange', route);
+
+async function act(action) {
+  if (busy) return false;
+  busy = true;
+  render();
+  try {
+    await room.commit(action);
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+// ---------- this turn's arrangement ----------
+const state = () => room?.state;
+const player = (id) => state().players.find((p) => p.id === id);
+const nameOf = (id) => player(id)?.name || 'Someone';
+const isMyTurn = () => E.currentPlayer(state())?.id === pid;
+const turnKey = () => `${room.code}:${state().round}:${state().t}`;
+
+function currentDraft() {
+  if (draft?.turn === turnKey()) return draft;
+  selected.clear();
+  const s = state();
+  const saved = store.get('draft', null); // survives a refresh or a crashed browser
+  draft = saved?.turn === turnKey()
+    ? saved
+    : { turn: turnKey(), table: s.table.map((g) => [...g]), hand: [...s.hands[pid]], history: [] };
+  return draft;
+}
+
+const lockedGroup = (g) => !state().opened[pid] && g.some((id) => state().table.flat().includes(id));
+
+function moveTiles(ids, target) {
+  const d = currentDraft();
+  const own = new Set(state().hands[pid]);
+  const dest = target.startsWith('g') ? d.table[+target.slice(1)] : null;
+  if (target === 'rack') {
+    if (ids.every((i) => d.hand.includes(i))) return;
+    if (ids.some((i) => !own.has(i))) return toast('Tiles from the table have to stay on the table.');
+  }
+  if (dest && lockedGroup(dest)) return toast(`You can add to the table after your first ${E.OPENING} points.`);
+  if (dest && ids.every((i) => dest.includes(i))) return;
+  const before = JSON.stringify([d.table, d.hand]);
+  const without = (g) => g.filter((i) => !ids.includes(i));
+  const table = [];
+  for (const g of d.table) {
+    if (g === dest) table.push(...E.addToGroup(without(g), ids));
+    else if (without(g).length) table.push(without(g));
+  }
+  if (target === 'new') table.push([...ids]);
+  d.hand = target === 'rack' ? [...without(d.hand), ...ids] : without(d.hand);
+  d.table = table;
+  d.history.push(before);
+  selected.clear();
+  store.set('draft', d);
+  render();
+}
+
+function undo(all) {
+  const d = currentDraft();
+  if (!d.history.length) return;
+  [d.table, d.hand] = JSON.parse(all ? d.history[0] : d.history.at(-1));
+  d.history = all ? [] : d.history.slice(0, -1);
+  selected.clear();
+  store.set('draft', d);
+  render();
+}
+
+// ---------- drawing ----------
+const tileFace = (id, as) => {
+  if (!E.isJoker(id)) {
+    const { c, n } = E.tileOf(id);
+    return { cls: `c${c}`, html: `<b>${n}</b><i>${E.COLORS[c].shape}</i>`, label: `${E.COLORS[c].name} ${n}` };
+  }
+  if (as) return { cls: `joker c${as.c}`, html: `<b>★</b><i>${as.n}${E.COLORS[as.c].shape}</i>`, label: `joker as ${E.COLORS[as.c].name} ${as.n}` };
+  return { cls: 'joker', html: '<b>★</b>', label: 'joker' };
+};
+function tile(id, { as, cls = '', badge = '', live = true } = {}) {
+  const f = tileFace(id, as);
+  const on = selected.has(id);
+  const full = `tile ${f.cls} ${cls} ${on ? 'sel' : ''}`;
+  if (!live) return `<span class="${full}" role="img" aria-label="${f.label}">${f.html}${badge}</span>`;
+  return `<button class="${full}" data-id="${id}" aria-label="${f.label}" aria-pressed="${on}">${f.html}${badge}</button>`;
+}
+
+function sortHand(ids) {
+  const k = (id) => {
+    if (E.isJoker(id)) return 1e6 + id;
+    const { c, n } = E.tileOf(id);
+    return sortBy === 'color' ? c * 100 + n : n * 100 + c;
+  };
+  return [...ids].sort((a, b) => k(a) - k(b));
+}
+
+const dot = (id) => `<span class="dot ${room.isOnline(id) || id === pid ? 'on' : ''}"></span>`;
+const page = (html) => `<main class="page"><div class="col">${html}</div></main>`;
+const logo = `<div class="logo" role="img" aria-label="Rackety">${[...'RACKETY'].map((l, i) => `<span class="tile c${i % 4}">${l}</span>`).join('')}</div>`;
+
+function homeScreen() {
+  const games = Object.entries(store.get('games', {})).sort((a, b) => b[1].at - a[1].at);
+  return page(`${logo}
+    <p class="lead">Start a game, then send the link to your family.</p>
+    ${dbUrl() ? '' : '<p class="lead"><b>Almost ready.</b> This copy still needs its database address. See step 1 of the README.</p>'}
+    <button class="btn main" data-do="create" ${busy || !dbUrl() ? 'disabled' : ''}>${busy ? 'Starting…' : 'Start a new game'}</button>
+    ${games.map(([c, g]) => `<button class="btn" data-do="open" data-arg="${esc(c)}">Go back to game ${esc(c)} (${esc(g.name)})</button>`).join('')}
+    <div class="rule"></div>
+    <form data-submit="code"><label>Got a game code?
+      <input class="code" name="code" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="5 letters"></label>
+      <button class="btn" style="margin-top:10px">Join that game</button></form>
+    <button class="link" data-do="help">How to play</button>`);
+}
+
+function joinScreen(s) {
+  const seats = s.players.map((p) => `<li><button class="seat" data-do="claim" data-arg="${p.id}">I’m ${esc(p.name)}</button>
+    <small>${room.isOnline(p.id) ? 'here now' : 'away'}</small></li>`).join('');
+  const canJoin = s.phase !== 'play' && s.players.length < E.MAX_PLAYERS;
+  const nameForm = `<form data-submit="name"><label>What’s your name?
+      <input name="name" maxlength="14" autocomplete="given-name" value="${esc(store.get('name', ''))}" enterkeyhint="go"></label>
+      <button class="btn main" style="margin-top:12px" ${busy ? 'disabled' : ''}>${busy ? 'Joining…' : 'Join the game'}</button></form>`;
+  if (canJoin) {
+    return page(`${logo}<p class="lead">${s.players.length ? `${esc(s.players.map((p) => p.name).join(', '))} ${s.players.length === 1 ? 'is' : 'are'} in this game.` : 'You’re the first one here.'}</p>
+      ${nameForm}${seats ? `<div class="rule"></div><label>Already playing? Tap your name.</label><ul class="seats">${seats}</ul>` : ''}`);
+  }
+  return page(`${logo}<h1>Welcome back! Who are you?</h1><ul class="seats">${seats}</ul>
+    <p class="lead">${s.phase === 'play' ? 'New here? This round has started. Keep this page open and you can join when it ends.' : 'This game is full.'}</p>`);
+}
+
+function qrSvg(text) {
+  const qr = window.qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ scalable: true, margin: 2 });
+}
+
+function lobbyScreen(s) {
+  const n = s.players.length;
+  return page(`<h1>${n < 2 ? 'Now invite your family' : 'Ready when you are'}</h1>
+    <button class="btn ${n < 2 ? 'main' : ''}" data-do="share">Send the link</button>
+    <div class="qr" role="img" aria-label="QR code that opens this game">${qrSvg(linkFor(room.code))}</div>
+    <p class="bigcode">Same room? Point a phone camera at the square.<br>Game code <b>${room.code}</b></p>
+    <ul class="seats">${s.players.map((p) => `<li>${dot(p.id)}<span class="grow">${esc(p.name)}${p.id === pid ? ' <small>(you)</small>' : ''}</span>
+      ${p.id === pid ? '' : `<button class="link" data-do="remove" data-arg="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>`}</li>`).join('')}</ul>
+    <button class="btn ${n < 2 ? '' : 'main'}" data-do="start" ${n < 2 || busy ? 'disabled' : ''}>${n < 2 ? 'Waiting for someone to join…' : `Start with ${n} players`}</button>
+    <button class="link" data-do="help">How to play</button>`);
+}
+
+function lastMove(s) {
+  const l = s.last;
+  if (!l) return '';
+  if (l.type === 'left') return `${esc(l.name)} left the game`;
+  const who = l.pid === pid ? 'You' : esc(nameOf(l.pid));
+  return {
+    play: `${who} played ${plural(l.count, 'tile')}`, draw: `${who} took a tile`,
+    pass: `${who} passed`, skip: `${who} ${l.pid === pid ? 'were' : 'was'} skipped`,
+  }[l.type];
+}
+
+function gameScreen(s) {
+  const mine = isMyTurn();
+  const d = mine ? currentDraft() : null;
+  const table = d ? d.table : s.table;
+  const hand = d ? d.hand : s.hands[pid];
+  const cur = E.currentPlayer(s);
+  const check = d && E.checkPlay(s, pid, table);
+  const own = new Set(s.hands[pid]);
+  const over = s.phase === 'over';
+
+  const chips = s.players.map((p) => `<button class="chip ${cur?.id === p.id ? 'turn' : ''}" data-do="player" data-arg="${p.id}">
+    <span class="who">${dot(p.id)}<span>${p.id === pid ? 'You' : esc(p.name)}</span></span>
+    <small>${plural(s.hands[p.id]?.length ?? 0, 'tile')}${s.round > 1 || over ? ` · ${s.scores[p.id]} pts` : ''}</small></button>`).join('');
+
+  let status;
+  if (!room.connected) status = '<b>Reconnecting…</b><span>Your game is safe.</span>';
+  else if (over) status = `<b>${s.result.winner === pid ? 'You won!' : `${esc(nameOf(s.result.winner))} won!`}</b><button class="btn small" data-do="results">See scores</button>`;
+  else if (mine) status = `<b>Your turn</b><span>${lastMove(s)}</span>`;
+  else if (!room.isOnline(cur.id)) status = `<span>${esc(cur.name)} seems to be away.</span><button class="btn small" data-do="skip" data-arg="${cur.id}">Skip their turn</button>`;
+  else status = `<b>${esc(cur.name)}’s turn</b><span>${lastMove(s)}</span>`;
+
+  const groups = table.map((g, i) => {
+    const a = E.analyse(g);
+    const locked = d && lockedGroup(g);
+    const tiles = a.tiles.map(({ id, as }) => tile(id, {
+      as, live: !!d && !locked,
+      cls: own.has(id) ? 'mine' : s.at[id] > s.t - s.players.length ? 'recent' : '',
+    })).join('');
+    const plus = d && selected.size && !locked && !g.every((x) => selected.has(x))
+      ? `<button class="plus" data-do="put" data-arg="g${i}" aria-label="Put selected tiles here">+</button>` : '';
+    return `<div class="group ${d && !a.valid ? 'bad' : ''} ${locked ? 'locked' : ''}" ${d ? `data-drop="g${i}"` : ''}>${tiles}${plus}</div>`;
+  }).join('');
+  const spot = d ? `<button class="fresh-spot ${selected.size ? 'ready' : ''}" data-do="put" data-arg="new" data-drop="new">${selected.size ? 'Tap to put here' : 'Drag tiles here to start a new group'}</button>` : '';
+  const empty = !table.length && !d ? '<p class="empty">Nothing on the table yet.</p>' : '';
+
+  let hint = '';
+  let warn = false;
+  let actions = '';
+  if (d) {
+    const changed = d.history.length > 0;
+    if (changed && !check.ok) { hint = check.why; warn = true; }
+    else if (check.ok) hint = `Looks good! ${plural(check.played.length, 'tile')} played.`;
+    else if (!s.opened[pid]) hint = `Your first play needs groups adding up to ${E.OPENING}. Can’t? Take a tile.`;
+    else hint = s.pool.length ? 'Play tiles, or take one if you’re stuck.' : 'No tiles left to take. Play or pass.';
+    if (selected.size && [...selected].some((i) => own.has(i) && !d.hand.includes(i)) && [...selected].every((i) => own.has(i))) {
+      actions += '<button class="btn" data-do="put" data-arg="rack">Back to rack</button>';
+    }
+    if (changed) {
+      actions += '<button class="btn" data-do="undo">Undo</button><button class="btn" data-do="reset">Start over</button>';
+      actions += `<button class="btn main" data-do="done" ${!check.ok || busy ? 'disabled' : ''}>${busy ? 'Sending…' : 'Done'}</button>`;
+    } else {
+      actions += `<button class="btn main" data-do="draw" ${busy ? 'disabled' : ''}>${busy ? 'One moment…' : s.pool.length ? 'Take a tile' : 'Pass'}</button>`;
+    }
+  } else if (over) {
+    actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>Play another round</button>`;
+  } else {
+    hint = `${plural(s.pool.length, 'tile')} left to take`;
+  }
+  actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${sortBy === 'color' ? 'number' : 'colour'}">Sort</button>${actions}`;
+
+  const rack = sortHand(hand).map((id) => tile(id, { live: !!d, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
+  return `<main class="game ${d ? 'myturn' : ''}">
+    <nav class="players">${chips}<button class="chip menu" data-do="menu" aria-label="Menu">☰</button></nav>
+    <div class="status ${room.connected ? '' : 'offline'}">${status}</div>
+    <section class="table" aria-label="Table" ${d ? 'data-drop="new"' : ''}>${groups}${spot}${empty}</section>
+    <section class="tray"><p class="hint ${warn ? 'warn' : ''}">${hint}</p>
+      <div class="rack" aria-label="Your tiles" ${d ? 'data-drop="rack"' : ''}>${rack}</div>
+      <div class="actions">${actions}</div></section></main>`;
+}
+
+let lastHtml = '';
+function render() {
+  if (drag?.active) return; // the drop redraws
+  const s = state();
+  let html;
+  if (!room) html = homeScreen();
+  else if (!room.loaded) html = page(`${logo}<p class="lead">Finding game ${room.code}…</p><button class="link" data-do="home">Go to the start page</button>`);
+  else if (!s) html = page(`${logo}<h1>We can’t find game ${room.code}</h1><p class="lead">Check the code, or ask for the link again.</p><button class="btn main" data-do="home">Go to the start page</button>`);
+  else if (!pid || !player(pid)) html = joinScreen(s);
+  else if (s.phase === 'lobby') html = lobbyScreen(s);
+  else html = gameScreen(s);
+
+  if (html !== lastHtml) {
+    // Background updates must not eat what somebody is typing or move the table under them.
+    const field = app.contains(document.activeElement) && document.activeElement.name;
+    const typed = Object.fromEntries([...app.querySelectorAll('input')].map((i) => [i.name, i.value]));
+    const scroll = [$('.table')?.scrollTop, $('.rack')?.scrollTop];
+    app.innerHTML = lastHtml = html;
+    for (const i of app.querySelectorAll('input')) if (typed[i.name] !== undefined) i.value = typed[i.name];
+    if (field) $(`[name="${field}"]`, app)?.focus();
+    fit();
+    const now = $('.chip.turn');
+    if (now) now.parentElement.scrollLeft = now.offsetLeft - 8; // keep whoever's turn it is in view
+    if ($('.table')) { $('.table').scrollTop = scroll[0] || 0; $('.rack').scrollTop = scroll[1] || 0; }
+  }
+  if (s && player(pid)) announce(s);
+}
+
+/** Use the largest tiles that fit without scrolling. */
+function fit() {
+  const shrink = (el, max, min) => {
+    if (!el) return;
+    for (let t = max; t >= min; t -= 2) {
+      el.style.setProperty('--t', t + 'px');
+      if (el.scrollHeight <= el.clientHeight + 1) break;
+    }
+  };
+  const big = innerWidth >= 900 && innerHeight >= 700;
+  const rack = $('.rack');
+  if (rack) {
+    // Two rows leaves the most room for the table, so allow somewhat smaller tiles to get there.
+    const twoRows = (t) => 2 * t * 1.3 + 5 + 17 + 1;
+    let t = big ? 58 : innerHeight <= 480 ? 40 : 46;
+    for (; t >= 38; t -= 2) {
+      rack.style.setProperty('--t', t + 'px');
+      if (rack.scrollHeight <= Math.max(twoRows(t), 75)) break;
+    }
+    if (t < 38) shrink(rack, 40, 32);
+  }
+  shrink($('.table'), big ? 54 : 42, 28);
+}
+addEventListener('resize', () => { if (!drag) fit(); });
+
+function announce(s) {
+  const key = turnKey();
+  document.title = s.phase === 'play' && isMyTurn() ? '● Your turn! Rackety' : 'Rackety';
+  if (s.phase === 'play' && key !== seenTurn) {
+    seenTurn = key;
+    seenResult = null;
+    if (dialog.open && dialog.dataset.kind === 'results') dialog.close();
+    if (isMyTurn()) { toast('Your turn!', 'turn'); chime(); }
+  }
+  if (s.phase === 'over' && seenResult !== s.round) { seenResult = s.round; showResults(); }
+}
+
+// ---------- dialogs ----------
+function show(html, kind = '') {
+  dialog.innerHTML = html;
+  dialog.dataset.kind = kind;
+  if (!dialog.open) dialog.showModal();
+}
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+
+function confirmBox(title, text, yes, onYes) {
+  show(`<h2>${title}</h2><p>${text}</p><div class="stack"><button class="btn main" id="yes">${yes}</button><button class="btn" data-do="close">Cancel</button></div>`);
+  $('#yes').onclick = () => { dialog.close(); onYes(); };
+}
+
+function showResults() {
+  const s = state();
+  const { winner, blocked, delta } = s.result;
+  const rows = [...s.players].sort((a, b) => s.scores[b.id] - s.scores[a.id]).map((p) => `<tr class="${p.id === winner ? 'win' : ''}">
+    <td>${esc(p.name)}</td><td>${delta[p.id] === undefined ? '–' : (delta[p.id] > 0 ? '+' : '') + delta[p.id]}</td><td>${s.scores[p.id]}</td></tr>`).join('');
+  show(`<h2>${winner === pid ? 'You won the round!' : `${esc(nameOf(winner))} won the round`}</h2>
+    <p>${blocked ? 'Nobody could play, so the smallest rack wins.' : 'They used every tile on their rack.'.replace('They', winner === pid ? 'You' : 'They').replace('their', winner === pid ? 'your' : 'their')}</p>
+    <table class="scores"><tr><th>Player</th><th>This round</th><th>Total</th></tr>${rows}</table>
+    <div class="stack"><button class="btn main" data-do="start">Play another round</button><button class="btn" data-do="close">Look at the table</button></div>`, 'results');
+}
+
+const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.</p><ul>
+  <li><b>A run</b> is 3 or more numbers in a row in one colour, like red 4, 5, 6.</li>
+  <li><b>A set</b> is the same number in 3 or 4 different colours.</li>
+  <li><b>On your turn,</b> drag tiles to the table, then press Done. You can also tap tiles, then tap where they go.</li>
+  <li><b>Your first play</b> must add up to ${E.OPENING} or more using only your own tiles.</li>
+  <li><b>After that,</b> you can add to any group on the table, or move its tiles around to make new ones. Everything has to be a proper run or set when you finish.</li>
+  <li><b>A star</b> can stand in for any tile. Getting caught with one costs 30 points.</li>
+  <li><b>Can’t play?</b> Take a tile, and your turn ends.</li>
+  <li><b>Lost your connection?</b> Just open the link again. Nothing is lost.</li></ul>
+  <div class="stack"><button class="btn main" data-do="close">Got it</button></div>`;
+
+async function share() {
+  const url = linkFor(room.code);
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title: 'Rackety', text: 'Come and play! Tap to join:', url }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it in a message to your family.'); }
+  catch { show(`<h2>Send this link</h2><p style="overflow-wrap:anywhere;user-select:all"><b>${esc(url)}</b></p><div class="stack"><button class="btn main" data-do="close">OK</button></div>`); }
+}
+
+function takeSeat(id) {
+  pid = id;
+  rememberSeat(room.code, id, nameOf(id));
+  room.identify(id);
+  render();
+}
+
+// ---------- buttons ----------
+const actions = {
+  home() { location.hash = ''; },
+  open(code) { location.hash = code; },
+  help() { show(HELP); },
+  close() { dialog.close(); },
+  share,
+  async create() {
+    if (busy) return;
+    busy = true; render();
+    try { location.hash = await createRoom(E.newGame()); }
+    catch (e) { toast(e.message.startsWith('The game server') ? e.message : 'Couldn’t reach the game server. Check your internet and try again.'); }
+    finally { busy = false; render(); }
+  },
+  claim(id) {
+    if (!room.isOnline(id)) return takeSeat(id);
+    confirmBox(`Are you ${esc(nameOf(id))}?`, `${esc(nameOf(id))} is connected on another device or browser right now.`, 'Yes, that’s me', () => takeSeat(id));
+  },
+  remove(id) {
+    const name = esc(nameOf(id));
+    confirmBox(`Remove ${name}?`, state().phase === 'play' ? 'Their tiles go back in the pile and the round carries on.' : 'They can join again with the link.',
+      `Remove ${name}`, () => act((s) => E.removePlayer(s, id)));
+  },
+  start() { if (dialog.open) dialog.close(); act((s) => (s.phase === 'play' ? s : E.startRound(s))); },
+  put(target) { if (selected.size) moveTiles([...selected], target); },
+  undo() { undo(false); },
+  reset() { undo(true); },
+  done() { const table = currentDraft().table; act((s) => E.playTiles(s, pid, table)); },
+  draw() { act((s) => E.drawTile(s, pid)); },
+  skip(id) {
+    const t = state().t;
+    confirmBox(`Skip ${esc(nameOf(id))}’s turn?`, 'They’ll be given a tile and can carry on when they’re back.', 'Skip their turn',
+      () => act((s) => { if (s.t !== t) throw new E.RuleError('They’ve already taken their turn.'); return E.drawTile(s, id, pid); }));
+  },
+  sort() { sortBy = sortBy === 'color' ? 'number' : 'color'; store.set('sort', sortBy); render(); },
+  results: showResults,
+  player(id) {
+    const s = state();
+    if (id === pid) return actions.menu();
+    const turn = E.currentPlayer(s)?.id === id;
+    show(`<h2>${esc(nameOf(id))}</h2><p>${room.isOnline(id) ? 'Here now.' : 'Away right now. They can open the link again to carry on.'} Total score: ${s.scores[id]}.</p>
+      <div class="stack">${turn ? `<button class="btn" data-do="skip" data-arg="${id}">Skip their turn</button>` : ''}
+      <button class="btn" data-do="remove" data-arg="${id}">Remove from the game</button><button class="btn main" data-do="close">Close</button></div>`);
+  },
+  menu() {
+    show(`<h2>Game ${room.code}</h2><div class="stack"><button class="btn main" data-do="share">Send the link again</button>
+      <button class="btn" data-do="help">How to play</button>
+      <button class="btn" data-do="mute">Turn sound ${store.get('mute', false) ? 'on' : 'off'}</button>
+      <button class="btn" data-do="switchPlayer">I’m not ${esc(nameOf(pid))}</button>
+      <button class="btn" data-do="home">Go to the start page</button><button class="link" data-do="close">Close</button></div>`);
+  },
+  mute() { store.set('mute', !store.get('mute', false)); actions.menu(); },
+  switchPlayer() { dialog.close(); rememberSeat(room.code, null); pid = null; room.pid = null; draft = null; render(); },
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-do]');
+  if (b && !b.disabled) return void actions[b.dataset.do](b.dataset.arg);
+  const t = e.target.closest('.tile[data-id]');
+  if (t && e.detail === 0) toggle(+t.dataset.id); // keyboard; pointers are handled below
+});
+
+document.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const value = new FormData(form);
+  if (form.dataset.submit === 'code') {
+    const code = cleanCode(value.get('code'));
+    if (code.length !== 5) return toast('Game codes have 5 letters.');
+    location.hash = code;
+  } else if (form.dataset.submit === 'name') {
+    const name = value.get('name').trim();
+    const id = 'p' + crypto.getRandomValues(new Uint32Array(2)).join('');
+    if (await act((s) => E.addPlayer(s, { id, name }))) takeSeat(id);
+  }
+});
+
+// ---------- tapping and dragging tiles ----------
+function toggle(id) {
+  if (!selected.delete(id)) selected.add(id);
+  render();
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.tile[data-id]');
+  if (!el || drag || busy || e.button) return;
+  drag = { id: +el.dataset.id, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, pointer: e.pointerId, touch: e.pointerType === 'touch' };
+  // On a table too big for the screen, a swipe scrolls and a short hold picks the tile up.
+  const t = el.closest('.table');
+  if (t && drag.touch && t.scrollHeight > t.clientHeight + 1 && !selected.has(drag.id)) {
+    const mine = drag;
+    drag.scroller = t;
+    drag.top = t.scrollTop;
+    drag.hold = setTimeout(() => {
+      if (drag !== mine || mine.panning) return;
+      mine.scroller = null;
+      navigator.vibrate?.(15);
+      lift();
+      follow();
+    }, 220);
+  }
+});
+
+function lift() {
+  drag.active = true;
+  drag.ids = selected.has(drag.id) ? [...selected] : [drag.id];
+  const lifted = drag.ids.map((id) => $(`.tile[data-id="${id}"]`)).filter(Boolean);
+  const ghost = $('#ghost');
+  ghost.style.setProperty('--t', Math.max(38, lifted[0]?.offsetWidth || 0) + 'px');
+  ghost.replaceChildren(...lifted.map((el) => { const c = el.cloneNode(true); c.classList.remove('sel'); return c; }));
+  lifted.forEach((el) => el.classList.add('lifted'));
+}
+
+function follow() {
+  const g = $('#ghost');
+  const up = drag.touch ? 46 : 10; // keep the tile visible above a fingertip
+  g.style.transform = `translate(${drag.cx - g.offsetWidth / 2}px, ${drag.cy - g.offsetHeight / 2 - up}px)`;
+  const over = dropAt(drag.cx, drag.cy);
+  document.querySelectorAll('.over').forEach((el) => el !== over && el.classList.remove('over'));
+  if (over && !over.matches('.table')) over.classList.add('over');
+  edgeScroll();
+}
+
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  drag.cx = e.clientX; drag.cy = e.clientY;
+  if (!drag.active) {
+    if (!drag.panning && Math.hypot(drag.cx - drag.x, drag.cy - drag.y) < 8) return;
+    if (drag.scroller) {
+      drag.panning = true;
+      $('.table').scrollTop = drag.top + drag.y - drag.cy;
+      return;
+    }
+    lift();
+  }
+  follow();
+});
+
+const dropAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-drop]');
+
+function edgeScroll() {
+  if (drag.scrolling) return;
+  drag.scrolling = true;
+  const step = () => {
+    if (!drag?.active) return;
+    const t = $('.table');
+    const r = t.getBoundingClientRect();
+    if (drag.cy > r.top && drag.cy < r.top + 36) t.scrollTop -= 6;
+    else if (drag.cy < r.bottom && drag.cy > r.bottom - 36) t.scrollTop += 6;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function endDrag(e, cancelled) {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const d = drag;
+  drag = null;
+  clearTimeout(d.hold);
+  if (!d.active) {
+    if (!cancelled && !d.panning && isMyTurn()) toggle(d.id);
+    return;
+  }
+  $('#ghost').replaceChildren();
+  const target = cancelled ? null : dropAt(e.clientX, e.clientY)?.dataset.drop;
+  lastHtml = ''; // force a clean redraw, whatever happened during the drag
+  if (target && isMyTurn() && d.ids.every((id) => currentDraft().table.flat().includes(id) || currentDraft().hand.includes(id))) moveTiles(d.ids, target);
+  render();
+}
+addEventListener('pointerup', (e) => endDrag(e, false));
+addEventListener('pointercancel', (e) => endDrag(e, true));
+
+route();

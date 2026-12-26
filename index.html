@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rackety</title>
+  <meta name="description" content="A family tile game. Tap the link, type your name, play.">
+  <meta property="og:title" content="Come and play Rackety">
+  <meta property="og:description" content="Tap to join the game. Nothing to install.">
+  <meta name="theme-color" content="#123c44">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app"></div>
+  <div id="ghost" aria-hidden="true"></div>
+  <div id="toast" role="status"></div>
+  <dialog id="dialog"></dialog>
+  <noscript>Please turn on JavaScript to play.</noscript>
+  <script src="config.js"></script>
+  <script src="js/qrcode.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
