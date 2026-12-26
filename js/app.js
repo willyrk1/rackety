@@ -1,5 +1,6 @@
 import * as E from './engine.js';
 import { Room, createRoom, cleanCode, dbUrl } from './net.js';
+import * as motion from './motion.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -167,8 +168,8 @@ function tile(id, { as, cls = '', badge = '', live = true } = {}) {
   const f = tileFace(id, as);
   const on = selected.has(id);
   const full = `tile ${f.cls} ${cls} ${on ? 'sel' : ''}`;
-  if (!live) return `<span class="${full}" role="img" aria-label="${f.label}">${f.html}${badge}</span>`;
-  return `<button class="${full}" data-id="${id}" aria-label="${f.label}" aria-pressed="${on}">${f.html}${badge}</button>`;
+  if (!live) return `<span class="${full}" data-tile="${id}" role="img" aria-label="${f.label}">${f.html}${badge}</span>`;
+  return `<button class="${full}" data-id="${id}" data-tile="${id}" aria-label="${f.label}" aria-pressed="${on}">${f.html}${badge}</button>`;
 }
 
 function sortHand(ids) {
@@ -346,6 +347,7 @@ function render() {
     const field = app.contains(document.activeElement) && document.activeElement.name;
     const typed = Object.fromEntries([...app.querySelectorAll('input')].map((i) => [i.name, i.value]));
     const scroll = [$('.table')?.scrollTop, $('.rack')?.scrollTop];
+    const places = motion.snapshot();
     app.innerHTML = lastHtml = html;
     for (const i of app.querySelectorAll('input')) if (typed[i.name] !== undefined) i.value = typed[i.name];
     if (field) $(`[name="${field}"]`, app)?.focus();
@@ -353,6 +355,7 @@ function render() {
     const now = $('.chip.turn');
     if (now) now.parentElement.scrollLeft = now.offsetLeft - 8; // keep whoever's turn it is in view
     if ($('.table')) { $('.table').scrollTop = scroll[0] || 0; $('.rack').scrollTop = scroll[1] || 0; }
+    motion.play(places, room, pid);
   }
   if (s && player(pid)) announce(s);
 }
@@ -368,6 +371,7 @@ function fit() {
   };
   const big = innerWidth >= 900 && innerHeight >= 700;
   const rack = $('.rack');
+  document.querySelectorAll('.scrolls').forEach((el) => el.classList.remove('scrolls'));
   if (rack) {
     // Two rows leaves the most room for the table, so allow somewhat smaller tiles to get there.
     const twoRows = (t) => 2 * t * 1.3 + 5 + 17 + 1;
@@ -379,11 +383,14 @@ function fit() {
     if (t < 38) shrink(rack, 40, 30);
   }
   shrink($('.table'), big ? 54 : 42, 28);
+  // Still too much to show: leave a strip beside the tiles for a finger to scroll with.
+  for (const [el, slack] of [[rack, 16], [$('.table'), 1]]) el?.classList.toggle('scrolls', el.scrollHeight > el.clientHeight + slack);
 }
-addEventListener('resize', () => { if (!drag) fit(); });
+addEventListener('resize', () => { if (!drag) { motion.settle(); fit(); } });
 
 function announce(s) {
   const key = turnKey();
+  const watched = seenTurn !== null; // not when opening a round that was already over
   document.title = s.phase === 'play' && isMyTurn() ? '● Your turn! Rackety' : 'Rackety';
   if (s.phase === 'play' && key !== seenTurn) {
     seenTurn = key;
@@ -391,14 +398,16 @@ function announce(s) {
     if (dialog.open && dialog.dataset.kind === 'results') dialog.close();
     if (isMyTurn()) { toast('Your turn!', 'turn'); chime(); }
   }
-  if (s.phase === 'over' && seenResult !== s.round) { seenResult = s.round; showResults(); }
+  if (s.phase === 'over' && seenResult !== s.round) { seenResult = s.round; showResults(); if (watched && s.result.winner === pid) motion.celebrate(dialog); }
 }
 
 // ---------- dialogs ----------
 function show(html, kind = '') {
   dialog.innerHTML = html;
   dialog.dataset.kind = kind;
-  if (!dialog.open) dialog.showModal();
+  if (dialog.open) return;
+  dialog.showModal();
+  if (kind !== 'results') motion.openDialog(dialog);
 }
 dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 
@@ -535,6 +544,7 @@ function toggle(id) {
   render();
 }
 
+// A tile always drags, whichever way it is pulled. Scrolling is done from the space around the tiles (see .scrolls).
 document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.tile[data-id]');
   if (drag && e.isPrimary) dropEverything(); // a touch that never reported its end
@@ -545,27 +555,12 @@ document.addEventListener('pointerdown', (e) => {
     drag.dx = r.left + r.width / 2 - e.clientX;
     drag.dy = r.top + r.height / 2 - e.clientY;
   }
-  // On a table or rack too big for its space, a swipe scrolls and a short hold picks the tile up.
-  const t = el.closest('.table, .rack');
-  if (t && drag.touch && t.scrollHeight > t.clientHeight + (t.matches('.rack') ? 16 : 1) && !selected.has(drag.id)) {
-    const mine = drag;
-    drag.scroller = t.matches('.rack') ? '.rack' : '.table';
-    drag.top = t.scrollTop;
-    drag.hold = setTimeout(() => {
-      if (drag !== mine || mine.panning) return;
-      mine.scroller = null;
-      navigator.vibrate?.(15);
-      lift();
-      follow();
-    }, 220);
-  }
 });
 
 // Stops the browser from scrolling, refreshing or going back in the middle of a drag.
 document.addEventListener('touchmove', (e) => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
 
 function dropEverything() {
-  clearTimeout(drag.hold);
   drag = null;
   lastHtml = '';
   $('#ghost').replaceChildren();
@@ -574,6 +569,7 @@ function dropEverything() {
 }
 
 function lift() {
+  motion.settle();
   drag.active = true;
   drag.ids = selected.has(drag.id) ? [...selected] : [drag.id];
   const lifted = drag.ids.map((id) => $(`.tile[data-id="${id}"]`)).filter(Boolean);
@@ -599,13 +595,7 @@ addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pointer) return;
   drag.cx = e.clientX; drag.cy = e.clientY;
   if (!drag.active) {
-    if (!drag.panning && Math.hypot(drag.cx - drag.x, drag.cy - drag.y) < 8) return;
-    if (drag.scroller && (drag.panning || Math.abs(drag.cy - drag.y) > Math.abs(drag.cx - drag.x))) { // sideways is never a scroll
-      drag.panning = true;
-      $(drag.scroller).scrollTop = drag.top + drag.y - drag.cy;
-      return;
-    }
-    clearTimeout(drag.hold);
+    if (Math.hypot(drag.cx - drag.x, drag.cy - drag.y) < 8) return;
     lift();
   }
   follow();
@@ -681,14 +671,17 @@ function showCaret(spot) {
 function edgeScroll() {
   if (drag.scrolling) return;
   drag.scrolling = true;
-  const step = () => {
+  const since = new Map(); // when the tile reached an edge: only passing over one must not scroll
+  const step = (now) => {
     if (!drag?.active) return;
     for (const [t, edge, speed] of [[$('.table'), 36, 6], [$('.rack'), 18, 3]]) {
       const r = t.getBoundingClientRect();
       const was = t.scrollTop;
       const { y } = aim(drag);
-      if (y > r.top && y < r.top + edge) t.scrollTop -= speed;
-      else if (y > r.bottom - edge && (y < r.bottom || t.matches('.rack'))) t.scrollTop += speed;
+      const way = y > r.top && y < r.top + edge ? -1 : y > r.bottom - edge && (y < r.bottom || t.matches('.rack')) ? 1 : 0;
+      if (!way) since.delete(t);
+      else if (!since.has(t)) since.set(t, now);
+      else if (now - since.get(t) > 300) t.scrollTop += way * speed;
       if (t.scrollTop !== was) follow(); // keep the marker on the tiles as they move
     }
     requestAnimationFrame(step);
@@ -700,14 +693,14 @@ function endDrag(e, cancelled) {
   if (!drag || e.pointerId !== drag.pointer) return;
   const d = drag;
   drag = null;
-  clearTimeout(d.hold);
   if (!d.active) {
-    if (!cancelled && !d.panning) toggle(d.id);
+    if (!cancelled) toggle(d.id);
     return render(); // anything that arrived while the finger was down
   }
   if (!cancelled) { d.cx = e.clientX; d.cy = e.clientY; }
   const { x, y } = aim(d);
   const target = cancelled ? null : dropAt(d)?.dataset.drop;
+  motion.release(d.ids, [...$('#ghost').children]);
   $('#ghost').replaceChildren();
   showCaret(null);
   const before = target === 'rack' ? rackSpot(x, y, d.ids).before : undefined;

@@ -46,4 +46,4 @@ This is built for people who trust each other. Anyone with a game's link can joi
 `npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase. `npm test` checks the rules.
 To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
 
-`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).
+`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens, `js/motion.js` the animation. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

@@ -94,6 +94,11 @@ input.code::placeholder { letter-spacing: normal; font-weight: 400; text-transfo
 .hint { font-size: 16px; min-height: 20px; text-align: center; color: var(--soft); }
 .hint.warn { color: #ffc9be; }
 .rack { display: flex; flex-wrap: wrap; gap: 5px 4px; justify-content: center; align-content: flex-start; padding: 8px 6px 9px; border-radius: 12px; border-bottom: 8px solid var(--gold); background: #1b4d56; min-height: 74px; max-height: 40dvh; overflow-y: auto; }
+/* Tiles never scroll under a finger, so when they overflow there is a strip on the right that does. */
+@media (any-pointer: coarse) {
+  .table.scrolls, .rack.scrolls { padding-right: 42px; background-repeat: no-repeat; background-position: right 4px center; background-size: 30px 72px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 72'%3E%3Crect width='30' height='72' rx='15' fill='%23fff' opacity='.16'/%3E%3Cpath d='M8 24l7-8 7 8M8 48l7 8 7-8' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+}
 .actions { display: flex; gap: 8px; }
 .actions .btn { min-height: 54px; }
 .actions .btn.main { flex: 1; }
@@ -102,6 +107,16 @@ input.code::placeholder { letter-spacing: normal; font-weight: 400; text-transfo
 #ghost { position: fixed; left: 0; top: 0; pointer-events: none; display: flex; gap: 2px; z-index: 50; will-change: transform; }
 #caret { position: fixed; width: 4px; border-radius: 2px; background: var(--gold); pointer-events: none; z-index: 49; }
 #ghost .tile { box-shadow: 0 10px 18px #0008; }
+/* ---------- movement (js/motion.js) ---------- */
+#flights { position: fixed; inset: 0; pointer-events: none; z-index: 45; overflow: hidden; }
+#flights .tile { will-change: transform; }
+.tile.flying { opacity: 0; }
+.tile.blank { position: fixed !important; pointer-events: none; z-index: 45; background: var(--gold); box-shadow: inset 0 0 0 4px #fff, 0 2px 0 #b9c7c9; }
+.confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.confetti i { position: absolute; top: 0; font-style: normal; }
+.confetti .c0 { color: var(--c0); } .confetti .c1 { color: #5b93f0; } .confetti .c2 { color: #2fae79; } .confetti .c3 { color: var(--gold); }
+.btn { transition: transform .08s, box-shadow .08s; }
+
 #toast { position: fixed; left: 50%; top: 32%; transform: translate(-50%, -8px); background: var(--sheet); color: var(--ink); padding: 14px 20px; border-radius: 14px; font-size: 18px; font-weight: 600; text-align: center; width: max-content; max-width: min(88vw, 420px); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 60; box-shadow: 0 10px 30px #0008; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast.turn { background: var(--gold); color: var(--gold-ink); font-size: 26px; font-weight: 800; }
