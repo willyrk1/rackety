@@ -331,7 +331,7 @@ function gameScreen(s) {
 
 let lastHtml = '';
 function render() {
-  if (drag?.active) return; // the drop redraws
+  if (drag) return; // letting go redraws; replacing a tile under a finger can lose the touch
   const s = state();
   let html;
   if (!room) html = homeScreen();
@@ -376,7 +376,7 @@ function fit() {
       rack.style.setProperty('--t', t + 'px');
       if (rack.scrollHeight <= Math.max(twoRows(t), 75)) break;
     }
-    if (t < 38) shrink(rack, 40, 32);
+    if (t < 38) shrink(rack, 40, 30);
   }
   shrink($('.table'), big ? 54 : 42, 28);
 }
@@ -537,11 +537,17 @@ function toggle(id) {
 
 document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.tile[data-id]');
+  if (drag && e.isPrimary) dropEverything(); // a touch that never reported its end
   if (!el || drag || busy || e.button) return;
-  drag = { id: +el.dataset.id, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, pointer: e.pointerId, touch: e.pointerType === 'touch' };
+  drag = { id: +el.dataset.id, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, pointer: e.pointerId, touch: e.pointerType === 'touch', dx: 0, dy: 0 };
+  if (drag.touch) { // aim with the middle of the tile, wherever on it the finger landed
+    const r = el.getBoundingClientRect();
+    drag.dx = r.left + r.width / 2 - e.clientX;
+    drag.dy = r.top + r.height / 2 - e.clientY;
+  }
   // On a table or rack too big for its space, a swipe scrolls and a short hold picks the tile up.
   const t = el.closest('.table, .rack');
-  if (t && drag.touch && t.scrollHeight > t.clientHeight + 1 && !selected.has(drag.id)) {
+  if (t && drag.touch && t.scrollHeight > t.clientHeight + (t.matches('.rack') ? 16 : 1) && !selected.has(drag.id)) {
     const mine = drag;
     drag.scroller = t.matches('.rack') ? '.rack' : '.table';
     drag.top = t.scrollTop;
@@ -555,24 +561,36 @@ document.addEventListener('pointerdown', (e) => {
   }
 });
 
+// Stops the browser from scrolling, refreshing or going back in the middle of a drag.
+document.addEventListener('touchmove', (e) => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+
+function dropEverything() {
+  clearTimeout(drag.hold);
+  drag = null;
+  lastHtml = '';
+  $('#ghost').replaceChildren();
+  showCaret(null);
+  render();
+}
+
 function lift() {
   drag.active = true;
   drag.ids = selected.has(drag.id) ? [...selected] : [drag.id];
   const lifted = drag.ids.map((id) => $(`.tile[data-id="${id}"]`)).filter(Boolean);
   const ghost = $('#ghost');
-  ghost.style.setProperty('--t', Math.max(38, lifted[0]?.offsetWidth || 0) + 'px');
+  ghost.style.setProperty('--t', Math.max(38, lifted[0]?.offsetWidth || 0) * (drag.touch ? 1.15 : 1) + 'px');
   ghost.replaceChildren(...lifted.map((el) => { const c = el.cloneNode(true); c.classList.remove('sel'); return c; }));
   lifted.forEach((el) => el.classList.add('lifted'));
 }
 
 function follow() {
   const g = $('#ghost');
-  const up = drag.touch ? 46 : 10; // keep the tile visible above a fingertip
-  g.style.transform = `translate(${drag.cx - g.offsetWidth / 2}px, ${drag.cy - g.offsetHeight / 2 - up}px)`;
-  const over = dropAt(drag.cx, drag.cy);
+  const { x, y } = aim(drag);
+  g.style.transform = `translate(${x - g.offsetWidth / 2}px, ${y - g.offsetHeight / 2 - (drag.touch ? 14 : 10)}px)`;
+  const over = dropAt(x, y);
   document.querySelectorAll('.over').forEach((el) => el !== over && el.classList.remove('over'));
   if (over && !over.matches('.table')) over.classList.add('over');
-  showCaret(over?.dataset.drop === 'rack' ? rackSpot(drag.cx, drag.cy, drag.ids) : null);
+  showCaret(over?.dataset.drop === 'rack' ? rackSpot(x, y, drag.ids) : null);
   edgeScroll();
 }
 
@@ -581,21 +599,34 @@ addEventListener('pointermove', (e) => {
   drag.cx = e.clientX; drag.cy = e.clientY;
   if (!drag.active) {
     if (!drag.panning && Math.hypot(drag.cx - drag.x, drag.cy - drag.y) < 8) return;
-    if (drag.scroller) {
+    if (drag.scroller && (drag.panning || Math.abs(drag.cy - drag.y) > Math.abs(drag.cx - drag.x))) { // sideways is never a scroll
       drag.panning = true;
       $(drag.scroller).scrollTop = drag.top + drag.y - drag.cy;
       return;
     }
+    clearTimeout(drag.hold);
     lift();
   }
   follow();
 });
 
-const dropAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-drop]');
+const aim = (d) => ({ x: d.cx + d.dx, y: d.cy + d.dy });
+function dropAt(x, y) {
+  const rack = $('.rack[data-drop]');
+  if (rack && y >= rack.getBoundingClientRect().top) return rack; // a little low or wide still counts
+  return document.elementFromPoint(x, y)?.closest('[data-drop]');
+}
 
 /** Where in the rack a drop at this point lands: the tile it goes before (null for the end) and where to draw the marker. */
 function rackSpot(x, y, moving) {
-  const tiles = [...$('.rack').children].map((el) => ({ id: +el.dataset.id, top: el.offsetTop, r: el.getBoundingClientRect() }));
+  const rack = $('.rack');
+  const box = rack.getBoundingClientRect();
+  // Layout positions, not drawn ones: the tiles are nudged apart while something hovers over them.
+  const tiles = [...rack.children].map((el) => {
+    const left = box.left + el.offsetLeft - rack.offsetLeft;
+    const top = box.top + el.offsetTop - rack.offsetTop - rack.scrollTop;
+    return { el, id: +el.dataset.id, top: el.offsetTop, r: { left, top, width: el.offsetWidth, height: el.offsetHeight, right: left + el.offsetWidth } };
+  });
   if (!tiles.length) return { before: null };
   const off = ({ r }) => Math.abs(r.top + r.height / 2 - y);
   const row = tiles.reduce((a, b) => (off(b) < off(a) ? b : a)).top;
@@ -607,12 +638,18 @@ function rackSpot(x, y, moving) {
     before: rest.find((t) => !moving.includes(t.id))?.id ?? null,
     x: next ? next.r.left - 2 : last.r.right + 2,
     r: (next || last).r,
+    left: inRow.slice(0, next ? inRow.indexOf(next) : undefined).map((t) => t.el),
+    right: next ? inRow.slice(inRow.indexOf(next)).map((t) => t.el) : [],
   };
 }
 
 const caret = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'caret', hidden: true }));
 function showCaret(spot) {
   caret.hidden = !spot?.r;
+  for (const el of $('.rack')?.children || []) {
+    el.classList.toggle('part-left', !!spot?.left?.includes(el));
+    el.classList.toggle('part-right', !!spot?.right?.includes(el));
+  }
   if (spot?.r) Object.assign(caret.style, { left: `${spot.x - 2}px`, top: `${spot.r.top - 2}px`, height: `${spot.r.height + 4}px` });
 }
 
@@ -624,8 +661,9 @@ function edgeScroll() {
     for (const [t, edge, speed] of [[$('.table'), 36, 6], [$('.rack'), 18, 3]]) {
       const r = t.getBoundingClientRect();
       const was = t.scrollTop;
-      if (drag.cy > r.top && drag.cy < r.top + edge) t.scrollTop -= speed;
-      else if (drag.cy < r.bottom && drag.cy > r.bottom - edge) t.scrollTop += speed;
+      const { y } = aim(drag);
+      if (y > r.top && y < r.top + edge) t.scrollTop -= speed;
+      else if (y > r.bottom - edge && (y < r.bottom || t.matches('.rack'))) t.scrollTop += speed;
       if (t.scrollTop !== was) follow(); // keep the marker on the tiles as they move
     }
     requestAnimationFrame(step);
@@ -640,12 +678,14 @@ function endDrag(e, cancelled) {
   clearTimeout(d.hold);
   if (!d.active) {
     if (!cancelled && !d.panning) toggle(d.id);
-    return;
+    return render(); // anything that arrived while the finger was down
   }
   $('#ghost').replaceChildren();
   showCaret(null);
-  const target = cancelled ? null : dropAt(e.clientX, e.clientY)?.dataset.drop;
-  const before = target === 'rack' ? rackSpot(e.clientX, e.clientY, d.ids).before : undefined;
+  if (!cancelled) { d.cx = e.clientX; d.cy = e.clientY; }
+  const { x, y } = aim(d);
+  const target = cancelled ? null : dropAt(x, y)?.dataset.drop;
+  const before = target === 'rack' ? rackSpot(x, y, d.ids).before : undefined;
   lastHtml = ''; // force a clean redraw, whatever happened during the drag
   if (target && isMyTurn() && d.ids.every((id) => currentDraft().table.flat().includes(id) || currentDraft().hand.includes(id))) moveTiles(d.ids, target, before);
   else if (target === 'rack' && !isMyTurn() && d.ids.every((id) => state().hands[pid]?.includes(id))) arrange(d.ids, before);
