@@ -500,7 +500,7 @@ document.addEventListener('submit', async (e) => {
     location.hash = code;
   } else if (form.dataset.submit === 'name') {
     const name = value.get('name').trim();
-    const id = 'p' + crypto.getRandomValues(new Uint32Array(2)).join('');
+    const id = 'p' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(36)).join(''); // rules allow under 20 characters
     if (await act((s) => E.addPlayer(s, { id, name }))) takeSeat(id);
   }
 });

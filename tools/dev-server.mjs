@@ -42,7 +42,7 @@ async function db(req, res, parts) {
     send(code, 'put', { path: '/game', data: body });
     return reply(200, body);
   }
-  if (kind === 'presence' && pid && room) {
+  if (kind === 'presence' && pid && pid.length < 20 && room) {
     const now = Date.now();
     (room.presence ||= {})[pid] = now;
     send(code, 'put', { path: `/presence/${pid}`, data: now });
@@ -62,7 +62,7 @@ http.createServer(async (req, res) => {
     if (down) return req.socket.destroy();
     return db(req, res, url.slice(4).replace(/\.json$/, '').split('/')).catch(() => res.writeHead(400).end());
   }
-  if (url === '/config.js') {
+  if (url === '/config.js' && !process.env.LIVE) { // LIVE=1 uses the real database
     return res.writeHead(200, { 'content-type': types['.js'] }).end("window.RACKETY_DB = location.origin + '/db';");
   }
   const file = path.join(root, url === '/' ? 'index.html' : url);
