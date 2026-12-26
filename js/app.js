@@ -116,17 +116,19 @@ function currentDraft() {
 
 const lockedGroup = (g) => !state().opened[pid] && g.some((id) => state().table.flat().includes(id));
 
-function moveTiles(ids, target) {
+/** `before` is the rack tile to land in front of, null for the end, undefined for wherever they were. */
+function moveTiles(ids, target, before) {
   const d = currentDraft();
   const own = new Set(state().hands[pid]);
   const dest = target.startsWith('g') ? d.table[+target.slice(1)] : null;
   if (target === 'rack') {
-    if (ids.every((i) => d.hand.includes(i))) return;
     if (ids.some((i) => !own.has(i))) return toast('Tiles from the table have to stay on the table.');
+    if (before !== undefined) arrange(ids, before);
+    if (ids.every((i) => d.hand.includes(i))) { selected.clear(); return render(); }
   }
   if (dest && lockedGroup(dest)) return toast(`You can add to the table after your first ${E.OPENING} points.`);
   if (dest && ids.every((i) => dest.includes(i))) return;
-  const before = JSON.stringify([d.table, d.hand]);
+  const undoTo = JSON.stringify([d.table, d.hand]);
   const without = (g) => g.filter((i) => !ids.includes(i));
   const table = [];
   for (const g of d.table) {
@@ -136,7 +138,7 @@ function moveTiles(ids, target) {
   if (target === 'new') table.push([...ids]);
   d.hand = target === 'rack' ? [...without(d.hand), ...ids] : without(d.hand);
   d.table = table;
-  d.history.push(before);
+  d.history.push(undoTo);
   selected.clear();
   store.set('draft', d);
   render();
@@ -176,6 +178,21 @@ function sortHand(ids) {
     return sortBy === 'color' ? c * 100 + n : n * 100 + c;
   };
   return [...ids].sort((a, b) => k(a) - k(b));
+}
+
+// Until somebody moves a tile the rack stays sorted. After that this device remembers their order for the round.
+const rackKey = () => `${room.code}:${state().round}:${pid}`;
+const savedRack = () => { const r = store.get('rack', null); return r?.key === rackKey() ? r.ids : null; };
+function rackOrder(ids) {
+  const saved = savedRack();
+  if (!saved) return sortHand(ids);
+  return [...saved.filter((i) => ids.includes(i)), ...sortHand(ids.filter((i) => !saved.includes(i)))];
+}
+function arrange(ids, before) {
+  const now = rackOrder(state().hands[pid]); // includes tiles on the table this turn, so undo puts them back in place
+  const next = now.filter((i) => !ids.includes(i));
+  next.splice(before === null ? next.length : next.indexOf(before), 0, ...ids);
+  if (next.join() !== now.join()) store.set('rack', { key: rackKey(), ids: next });
 }
 
 const dot = (id) => `<span class="dot ${room.isOnline(id) || id === pid ? 'on' : ''}"></span>`;
@@ -244,6 +261,7 @@ function lastMove(s) {
 function gameScreen(s) {
   const mine = isMyTurn();
   const d = mine ? currentDraft() : null;
+  if (!d) selected.clear();
   const table = d ? d.table : s.table;
   const hand = d ? d.hand : s.hands[pid];
   const cur = E.currentPlayer(s);
@@ -299,15 +317,15 @@ function gameScreen(s) {
   } else {
     hint = `${plural(s.pool.length, 'tile')} left to take`;
   }
-  actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${sortBy === 'color' ? 'number' : 'colour'}">Sort</button>${actions}`;
+  actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>${actions}`;
 
-  const rack = sortHand(hand).map((id) => tile(id, { live: !!d, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
+  const rack = rackOrder(hand).map((id) => tile(id, { live: !over, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
   return `<main class="game ${d ? 'myturn' : ''}">
     <nav class="players">${chips}<button class="chip menu" data-do="menu" aria-label="Menu">☰</button></nav>
     <div class="status ${room.connected ? '' : 'offline'}">${status}</div>
     <section class="table" aria-label="Table" ${d ? 'data-drop="new"' : ''}>${groups}${spot}${empty}</section>
     <section class="tray"><p class="hint ${warn ? 'warn' : ''}">${hint}</p>
-      <div class="rack" aria-label="Your tiles" ${d ? 'data-drop="rack"' : ''}>${rack}</div>
+      <div class="rack" aria-label="Your tiles" ${over ? '' : 'data-drop="rack"'}>${rack}</div>
       <div class="actions">${actions}</div></section></main>`;
 }
 
@@ -404,6 +422,7 @@ const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.<
   <li><b>A run</b> is 3 or more numbers in a row in one colour, like red 4, 5, 6.</li>
   <li><b>A set</b> is the same number in 3 or 4 different colours.</li>
   <li><b>On your turn,</b> drag tiles to the table, then press Done. You can also tap tiles, then tap where they go.</li>
+  <li><b>Your rack</b> is yours to arrange. Drag tiles around on it any time, even while you wait, or press Sort to tidy up.</li>
   <li><b>Your first play</b> must add up to ${E.OPENING} or more using only your own tiles.</li>
   <li><b>After that,</b> you can add to any group on the table, or move its tiles around to make new ones. Everything has to be a proper run or set when you finish.</li>
   <li><b>A star</b> can stand in for any tile. Getting caught with one costs 30 points.</li>
@@ -462,7 +481,11 @@ const actions = {
     confirmBox(`Skip ${esc(nameOf(id))}’s turn?`, 'They’ll be given a tile and can carry on when they’re back.', 'Skip their turn',
       () => act((s) => { if (s.t !== t) throw new E.RuleError('They’ve already taken their turn.'); return E.drawTile(s, id, pid); }));
   },
-  sort() { sortBy = sortBy === 'color' ? 'number' : 'color'; store.set('sort', sortBy); render(); },
+  sort() {
+    if (savedRack()) store.set('rack', null); // first tidy up, then switch on the next press
+    else { sortBy = sortBy === 'color' ? 'number' : 'color'; store.set('sort', sortBy); }
+    render();
+  },
   results: showResults,
   player(id) {
     const s = state();
@@ -507,6 +530,7 @@ document.addEventListener('submit', async (e) => {
 
 // ---------- tapping and dragging tiles ----------
 function toggle(id) {
+  if (!isMyTurn()) return;
   if (!selected.delete(id)) selected.add(id);
   render();
 }
@@ -515,11 +539,11 @@ document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.tile[data-id]');
   if (!el || drag || busy || e.button) return;
   drag = { id: +el.dataset.id, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, pointer: e.pointerId, touch: e.pointerType === 'touch' };
-  // On a table too big for the screen, a swipe scrolls and a short hold picks the tile up.
-  const t = el.closest('.table');
+  // On a table or rack too big for its space, a swipe scrolls and a short hold picks the tile up.
+  const t = el.closest('.table, .rack');
   if (t && drag.touch && t.scrollHeight > t.clientHeight + 1 && !selected.has(drag.id)) {
     const mine = drag;
-    drag.scroller = t;
+    drag.scroller = t.matches('.rack') ? '.rack' : '.table';
     drag.top = t.scrollTop;
     drag.hold = setTimeout(() => {
       if (drag !== mine || mine.panning) return;
@@ -548,6 +572,7 @@ function follow() {
   const over = dropAt(drag.cx, drag.cy);
   document.querySelectorAll('.over').forEach((el) => el !== over && el.classList.remove('over'));
   if (over && !over.matches('.table')) over.classList.add('over');
+  showCaret(over?.dataset.drop === 'rack' ? rackSpot(drag.cx, drag.cy, drag.ids) : null);
   edgeScroll();
 }
 
@@ -558,7 +583,7 @@ addEventListener('pointermove', (e) => {
     if (!drag.panning && Math.hypot(drag.cx - drag.x, drag.cy - drag.y) < 8) return;
     if (drag.scroller) {
       drag.panning = true;
-      $('.table').scrollTop = drag.top + drag.y - drag.cy;
+      $(drag.scroller).scrollTop = drag.top + drag.y - drag.cy;
       return;
     }
     lift();
@@ -568,15 +593,41 @@ addEventListener('pointermove', (e) => {
 
 const dropAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-drop]');
 
+/** Where in the rack a drop at this point lands: the tile it goes before (null for the end) and where to draw the marker. */
+function rackSpot(x, y, moving) {
+  const tiles = [...$('.rack').children].map((el) => ({ id: +el.dataset.id, top: el.offsetTop, r: el.getBoundingClientRect() }));
+  if (!tiles.length) return { before: null };
+  const off = ({ r }) => Math.abs(r.top + r.height / 2 - y);
+  const row = tiles.reduce((a, b) => (off(b) < off(a) ? b : a)).top;
+  const inRow = tiles.filter((t) => t.top === row);
+  const next = inRow.find(({ r }) => r.left + r.width / 2 > x);
+  const last = inRow.at(-1);
+  const rest = tiles.slice(next ? tiles.indexOf(next) : tiles.indexOf(last) + 1);
+  return {
+    before: rest.find((t) => !moving.includes(t.id))?.id ?? null,
+    x: next ? next.r.left - 2 : last.r.right + 2,
+    r: (next || last).r,
+  };
+}
+
+const caret = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'caret', hidden: true }));
+function showCaret(spot) {
+  caret.hidden = !spot?.r;
+  if (spot?.r) Object.assign(caret.style, { left: `${spot.x - 2}px`, top: `${spot.r.top - 2}px`, height: `${spot.r.height + 4}px` });
+}
+
 function edgeScroll() {
   if (drag.scrolling) return;
   drag.scrolling = true;
   const step = () => {
     if (!drag?.active) return;
-    const t = $('.table');
-    const r = t.getBoundingClientRect();
-    if (drag.cy > r.top && drag.cy < r.top + 36) t.scrollTop -= 6;
-    else if (drag.cy < r.bottom && drag.cy > r.bottom - 36) t.scrollTop += 6;
+    for (const [t, edge, speed] of [[$('.table'), 36, 6], [$('.rack'), 18, 3]]) {
+      const r = t.getBoundingClientRect();
+      const was = t.scrollTop;
+      if (drag.cy > r.top && drag.cy < r.top + edge) t.scrollTop -= speed;
+      else if (drag.cy < r.bottom && drag.cy > r.bottom - edge) t.scrollTop += speed;
+      if (t.scrollTop !== was) follow(); // keep the marker on the tiles as they move
+    }
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
@@ -588,13 +639,16 @@ function endDrag(e, cancelled) {
   drag = null;
   clearTimeout(d.hold);
   if (!d.active) {
-    if (!cancelled && !d.panning && isMyTurn()) toggle(d.id);
+    if (!cancelled && !d.panning) toggle(d.id);
     return;
   }
   $('#ghost').replaceChildren();
+  showCaret(null);
   const target = cancelled ? null : dropAt(e.clientX, e.clientY)?.dataset.drop;
+  const before = target === 'rack' ? rackSpot(e.clientX, e.clientY, d.ids).before : undefined;
   lastHtml = ''; // force a clean redraw, whatever happened during the drag
-  if (target && isMyTurn() && d.ids.every((id) => currentDraft().table.flat().includes(id) || currentDraft().hand.includes(id))) moveTiles(d.ids, target);
+  if (target && isMyTurn() && d.ids.every((id) => currentDraft().table.flat().includes(id) || currentDraft().hand.includes(id))) moveTiles(d.ids, target, before);
+  else if (target === 'rack' && !isMyTurn() && d.ids.every((id) => state().hands[pid]?.includes(id))) arrange(d.ids, before);
   render();
 }
 addEventListener('pointerup', (e) => endDrag(e, false));
