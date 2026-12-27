@@ -38,11 +38,21 @@ export async function createRoom(state) {
   throw new Error('The game server refused to start a game. Its rules may not be set up yet (README, step 1).');
 }
 
-/** Has the admin deactivated this game? Undefined when we can't tell. */
-export async function isDeactivated(code) {
+/** The parts of a stored game that lists show. Anyone can write to a game, so its contents may be nonsense. */
+function summary(r) {
+  const g = { closed: r?.closed === true, players: [], phase: '', round: 0 };
   try {
-    const res = await request(`rooms/${code}/closed`);
-    return res.ok ? res.data === true : undefined;
+    const s = JSON.parse(r.game.s);
+    Object.assign(g, { players: s.players.map((p) => ({ id: String(p.id), name: String(p.name) })), phase: s.phase, round: s.round });
+  } catch { /* still listed, so it can be deactivated */ }
+  return g;
+}
+
+/** Who is in this game, and has the admin deactivated it? Undefined when we can't tell. */
+export async function peekGame(code) {
+  try {
+    const res = await request(`rooms/${code}`);
+    return res.ok ? summary(res.data) : undefined;
   } catch { return undefined; }
 }
 
@@ -88,17 +98,12 @@ async function adminRequest(...args) {
   return res.data;
 }
 
-/** Every game, most recently used first. Anyone can write to a game, so its contents may be nonsense. */
+/** Every game, most recently used first. */
 export async function listGames(token) {
   const rooms = (await adminRequest('rooms', 'GET', undefined, token)) || {};
-  return Object.entries(rooms).filter(([code]) => /^[A-Z]{5}$/.test(code)).map(([code, r]) => {
-    const g = { code, closed: r.closed === true, names: [], phase: '', round: 0, seen: Math.max(0, ...Object.values(r.presence || {})) };
-    try {
-      const s = JSON.parse(r.game.s);
-      Object.assign(g, { names: s.players.map((p) => String(p.name)), phase: s.phase, round: s.round });
-    } catch { /* still listed, so it can be deactivated */ }
-    return g;
-  }).sort((a, b) => b.seen - a.seen);
+  return Object.entries(rooms).filter(([code]) => /^[A-Z]{5}$/.test(code)).map(([code, r]) => (
+    { code, ...summary(r), seen: Math.max(0, ...Object.values(r.presence || {})) }
+  )).sort((a, b) => b.seen - a.seen);
 }
 
 export const setDeactivated = (token, code, closed) => adminRequest(`rooms/${code}/closed`, 'PUT', String(closed), token);

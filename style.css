@@ -17,6 +17,7 @@ h1, h2, p { margin: 0; text-wrap: balance; }
 .btn.main { background: var(--gold); color: var(--gold-ink); box-shadow: 0 3px 0 #b77f12; }
 .btn.main:active { transform: translateY(2px); box-shadow: 0 1px 0 #b77f12; }
 .btn:disabled { opacity: .45; cursor: default; }
+.btn .about { display: block; font-size: 15px; font-weight: 400; color: var(--soft); overflow-wrap: anywhere; }
 .btn.small { min-height: 44px; font-size: 16px; padding: 6px 14px; }
 .link { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); min-height: 44px; padding: 8px; }
 

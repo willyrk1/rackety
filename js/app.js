@@ -1,5 +1,5 @@
 import * as E from './engine.js';
-import { Room, createRoom, cleanCode, dbUrl, isDeactivated, adminReady, adminSignIn, adminRenew, listGames, setDeactivated } from './net.js';
+import { Room, createRoom, cleanCode, dbUrl, peekGame, adminReady, adminSignIn, adminRenew, listGames, setDeactivated } from './net.js';
 import * as motion from './motion.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -87,12 +87,16 @@ function route() {
 }
 addEventListener('hashchange', route);
 
-/** Finds out which of the games on the start page the admin has deactivated (or brought back). */
+/** Finds out who is in each game on the start page, and which ones the admin has deactivated (or brought back). */
 async function checkMyGames() {
   if (codeInUrl() || !dbUrl()) return;
-  const found = await Promise.all(Object.keys(store.get('games', {})).map(async (code) => [code, await isDeactivated(code)]));
+  const found = await Promise.all(Object.keys(store.get('games', {})).map(async (code) => [code, await peekGame(code)]));
   const games = store.get('games', {});
-  for (const [code, closed] of found) if (games[code] && closed !== undefined) games[code].closed = closed;
+  for (const [code, now] of found) {
+    if (!games[code] || !now) continue;
+    games[code].closed = now.closed;
+    if (now.players.length) games[code].players = now.players;
+  }
   store.set('games', games);
   render();
 }
@@ -236,11 +240,12 @@ const logo = `<div class="logo" role="img" aria-label="Rackety">${[...'RACKETY']
 
 function homeScreen() {
   const games = Object.entries(store.get('games', {})).filter(([, g]) => !g.closed).sort((a, b) => b[1].at - a[1].at);
+  const names = (g) => (g.players ? g.players.map((p) => (p.id === g.pid ? `${p.name} (you)` : p.name)).join(', ') : `${g.name} (you)`);
   return page(`${logo}
     <p class="lead">Start a game, then send the link to your family.</p>
     ${dbUrl() ? '' : '<p class="lead"><b>Almost ready.</b> This copy still needs its database address. See step 1 of the README.</p>'}
     <button class="btn main" data-do="create" ${busy || !dbUrl() ? 'disabled' : ''}>${busy ? 'Starting…' : 'Start a new game'}</button>
-    ${games.map(([c, g]) => `<button class="btn" data-do="open" data-arg="${esc(c)}">Go back to game ${esc(c)} (${esc(g.name)})</button>`).join('')}
+    ${games.map(([c, g]) => `<button class="btn" data-do="open" data-arg="${esc(c)}">Go back to game ${esc(c)}<small class="about">${esc(names(g))}</small></button>`).join('')}
     <div class="rule"></div>
     <form data-submit="code"><label>Got a game code?
       <input class="code" name="code" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="5 letters"></label>
@@ -266,7 +271,7 @@ function adminScreen() {
       <input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required></label>
       <button class="btn main" style="margin-top:12px" ${busy ? 'disabled' : ''}>${busy ? 'Checking…' : 'Sign in'}</button></form>${home}`);
   }
-  const row = (g) => `<li><span class="grow">${g.code}${g.names.length ? ` · ${esc(g.names.join(', '))}` : ''}
+  const row = (g) => `<li><span class="grow">${g.code}${g.players.length ? ` · ${esc(g.players.map((p) => p.name).join(', '))}` : ''}
     <small class="about">${{ lobby: 'Waiting to start', play: `Playing round ${esc(g.round)}`, over: `Finished round ${esc(g.round)}` }[g.phase] || 'Unreadable'}, ${ago(g.seen)}</small></span>
     <button class="link" data-do="${g.closed ? 'reactivate' : 'deactivate'}" data-arg="${g.code}" aria-label="${g.closed ? 'Reactivate' : 'Deactivate'} game ${g.code}" ${busy ? 'disabled' : ''}>${g.closed ? 'Reactivate' : 'Deactivate'}</button></li>`;
   const list = (title, games) => (games.length ? `<h2>${title} (${games.length})</h2><ul class="seats">${games.map(row).join('')}</ul>` : '');
