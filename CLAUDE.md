@@ -1,0 +1,26 @@
+# Rackety: notes for Claude sessions
+
+Sessions don't see each other's conversations. Anything the next one needs to know goes here, in the README or in a commit message. This repository is public, so nothing private.
+
+The README covers setup, house rules and what each file does.
+
+## Testing
+
+- Test on the local server (`npm run dev`, <http://localhost:5178>), never on the live database. It keeps everything in memory, and its Admin password is `test`. `LIVE=1` makes it use the real database, so leave that off.
+- `npm test` covers the rules of the game only, so check screens and syncing in the browser.
+- If a live test is unavoidable, tell the user first, then ask them to deactivate the game on the Admin page afterwards. Games are never deleted automatically. One with only "Test A" and "Test B" in it is a leftover from an earlier session.
+
+## Publishing
+
+- Pushing to `main` updates the live site, <https://willyrk1.github.io/rackety/>, in about a minute. There is no build step.
+- `database.rules.json` is only a copy. Pushing it changes nothing until the user pastes it into Firebase (Realtime Database → Rules → Publish), so tell them whenever it changes, and keep the site working with the old rules until then.
+- `tools/dev-server.mjs` imitates those rules by hand. Change both together. The real rules have no automated test.
+
+## Admin page
+
+- It lives at `#admin`. Real game codes have no vowels, so none can clash with it.
+- The password exists only in Firebase Authentication, on the account `admin@rackety.example`. The database rules check that email, so keep it the same in `js/net.js`, the rules and the README. Never ask for the password.
+- Each device keeps a Firebase refresh token in local storage and stays signed in until Sign out. The user asked for this: type the password once, never again because of a deploy.
+- Deactivating sets `rooms/CODE/closed` to true. The rules then refuse moves, open games show "This game has ended", and start pages hide the game. It is reversible.
+- The start page lists only games this device has joined (the newest five), not every game.
+- The key and database address in `config.js` are meant to be public.
