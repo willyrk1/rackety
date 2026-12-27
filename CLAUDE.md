@@ -8,6 +8,7 @@ The README covers setup, house rules and what each file does.
 
 - Test on the local server (`npm run dev`, <http://localhost:5178>), never on the live database. It keeps everything in memory, and its Admin password is `test`. `LIVE=1` makes it use the real database, so leave that off.
 - `npm test` covers the rules of the game only, so check screens and syncing in the browser.
+- After changing dragging, scrolling, tile sizes or animation, use the `touch-testing` skill. It checks with real touch input at phone sizes in about a minute.
 - If a live test is unavoidable, tell the user first, then ask them to deactivate the game on the Admin page afterwards. Games are never deleted automatically. One with only "Test A" and "Test B" in it is a leftover from an earlier session.
 
 ## Publishing
