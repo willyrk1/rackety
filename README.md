@@ -23,6 +23,19 @@ The address is not a secret. The free plan needs no credit card and allows 100 c
 2. In the repository: **Settings → Pages → Deploy from a branch → `main` / `(root)` → Save**.
 3. A minute later it is live at `https://YOUR-NAME.github.io/REPO-NAME/`.
 
+### 3. Turn on the Admin page (optional)
+
+The **Admin** button on the start page lists every game and can deactivate them. The password is kept by Firebase, never in this code.
+
+1. In the Firebase console, open **Authentication → Get started**, then **Sign-in method → Email/Password → Enable → Save**.
+2. On the **Users** tab, choose **Add user**. The email must be exactly `admin@rackety.example` (it is only a name, no mail is sent). Pick a long password; this is the Admin password.
+3. Only after that, open **Realtime Database → Rules**, replace everything with the current [`database.rules.json`](database.rules.json) and press **Publish**.
+4. In **Project settings → General**, copy the **Web API key** and paste it between the quotes of `RACKETY_API_KEY` in [`config.js`](config.js), then push. The key is not a secret.
+
+You only type the password once per device: it stays signed in, across updates too, until you tap **Sign out**. To change the password, delete that user and add it again.
+
+Deactivating ends a game for everyone in it and takes it off their start pages. Nothing is deleted, so it can be reactivated.
+
 ## If someone drops out
 
 - **Lost signal, locked phone, closed browser:** open the link again. The device remembers who they are, even mid-turn.
@@ -43,7 +56,7 @@ This is built for people who trust each other. Anyone with a game's link can joi
 
 ## Developing
 
-`npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase. `npm test` checks the rules.
+`npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase, where the Admin password is `test`. `npm test` checks the rules.
 To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
 
 `js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens, `js/motion.js` the animation. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

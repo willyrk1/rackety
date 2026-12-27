@@ -3,14 +3,19 @@
     ".read": false,
     ".write": false,
     "rooms": {
+      ".read": "auth != null && auth.token.email === 'admin@rackety.example'",
       "$code": {
         ".read": "$code.matches(/^[A-Z]{5}$/)",
         "game": {
-          ".write": "$code.matches(/^[A-Z]{5}$/) && newData.exists() && ((!data.exists() && newData.child('v').val() === 1) || (data.exists() && newData.child('v').val() === data.child('v').val() + 1))",
+          ".write": "$code.matches(/^[A-Z]{5}$/) && newData.exists() && data.parent().child('closed').val() !== true && ((!data.exists() && newData.child('v').val() === 1) || (data.exists() && newData.child('v').val() === data.child('v').val() + 1))",
           ".validate": "newData.hasChildren(['v', 's'])",
           "v": { ".validate": "newData.isNumber()" },
           "s": { ".validate": "newData.isString() && newData.val().length < 20000" },
           "$other": { ".validate": false }
+        },
+        "closed": {
+          ".write": "auth != null && auth.token.email === 'admin@rackety.example' && data.parent().child('game').exists()",
+          ".validate": "newData.isBoolean()"
         },
         "presence": {
           "$pid": {

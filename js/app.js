@@ -1,5 +1,5 @@
 import * as E from './engine.js';
-import { Room, createRoom, cleanCode, dbUrl } from './net.js';
+import { Room, createRoom, cleanCode, dbUrl, isDeactivated, adminReady, adminSignIn, adminRenew, listGames, setDeactivated } from './net.js';
 import * as motion from './motion.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -32,6 +32,8 @@ let drag = null;
 let busy = false;
 let seenTurn = null;
 let seenResult = null;
+// While signed in to the Admin page: { token, until, refresh, games }. This device keeps `refresh`, so it stays signed in.
+let admin = store.get('admin', null) && { refresh: store.get('admin'), until: 0, games: null };
 let sortBy = store.get('sort', 'color');
 
 function toast(text, cls = '') {
@@ -65,6 +67,8 @@ addEventListener('pointerdown', () => { try { audio ||= new AudioContext(); audi
 const codeInUrl = () => cleanCode(location.hash.slice(1));
 const linkFor = (code) => `${location.origin}${location.pathname}#${code}`;
 
+const onAdminPage = () => codeInUrl() === 'ADMIN'; // real codes have no vowels, so this is never a game
+
 function route() {
   const code = codeInUrl();
   if (room?.code === code) return;
@@ -72,14 +76,44 @@ function route() {
   room = null; pid = null; draft = null; seenTurn = null; seenResult = null;
   selected.clear();
   if (dialog.open) dialog.close();
-  if (code.length === 5 && dbUrl()) {
+  if (code.length === 5 && dbUrl() && !onAdminPage()) {
     pid = mySeat(code) || null;
     room = new Room(code, render);
     if (pid) room.identify(pid);
   }
   render();
+  checkMyGames();
+  if (onAdminPage() && admin) refreshAdmin();
 }
 addEventListener('hashchange', route);
+
+/** Finds out which of the games on the start page the admin has deactivated (or brought back). */
+async function checkMyGames() {
+  if (codeInUrl() || !dbUrl()) return;
+  const found = await Promise.all(Object.keys(store.get('games', {})).map(async (code) => [code, await isDeactivated(code)]));
+  const games = store.get('games', {});
+  for (const [code, closed] of found) if (games[code] && closed !== undefined) games[code].closed = closed;
+  store.set('games', games);
+  render();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkMyGames(); });
+
+function setAdmin(session) {
+  admin = session && { games: null, ...admin, ...session };
+  store.set('admin', admin?.refresh ?? null);
+}
+
+/** Runs one admin request at a time, renewing the sign-in first when it is due. */
+async function adminDo(work) {
+  if (busy) return;
+  busy = true; render();
+  try {
+    if (admin && admin.until < Date.now()) setAdmin(await adminRenew(admin.refresh));
+    await work();
+  } catch (e) { if (e.signedOut) setAdmin(null); toast(e.message); }
+  finally { busy = false; render(); }
+}
+const refreshAdmin = () => adminDo(async () => { admin.games = await listGames(admin.token); });
 
 async function act(action) {
   if (busy) return false;
@@ -201,7 +235,7 @@ const page = (html) => `<main class="page"><div class="col">${html}</div></main>
 const logo = `<div class="logo" role="img" aria-label="Rackety">${[...'RACKETY'].map((l, i) => `<span class="tile c${i % 4}">${l}</span>`).join('')}</div>`;
 
 function homeScreen() {
-  const games = Object.entries(store.get('games', {})).sort((a, b) => b[1].at - a[1].at);
+  const games = Object.entries(store.get('games', {})).filter(([, g]) => !g.closed).sort((a, b) => b[1].at - a[1].at);
   return page(`${logo}
     <p class="lead">Start a game, then send the link to your family.</p>
     ${dbUrl() ? '' : '<p class="lead"><b>Almost ready.</b> This copy still needs its database address. See step 1 of the README.</p>'}
@@ -211,7 +245,37 @@ function homeScreen() {
     <form data-submit="code"><label>Got a game code?
       <input class="code" name="code" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="5 letters"></label>
       <button class="btn" style="margin-top:10px">Join that game</button></form>
-    <button class="link" data-do="help">How to play</button>`);
+    <button class="link" data-do="help">How to play</button>
+    <button class="link" data-do="admin">Admin</button>`);
+}
+
+function ago(time) {
+  if (!time) return 'never played';
+  const mins = Math.max(0, Math.round((Date.now() - time) / 60_000));
+  if (mins < 2) return 'in use now';
+  if (mins < 60) return `used ${mins} minutes ago`;
+  if (mins < 48 * 60) return `used ${plural(Math.round(mins / 60), 'hour')} ago`;
+  return `used ${plural(Math.round(mins / 1440), 'day')} ago`;
+}
+
+function adminScreen() {
+  const home = '<button class="link" data-do="home">Go to the start page</button>';
+  if (!adminReady()) return page(`${logo}<h1>Admin</h1><p class="lead">The Admin page isn’t set up yet. See step 3 of the README.</p>${home}`);
+  if (!admin) {
+    return page(`${logo}<h1>Admin</h1><form data-submit="admin"><label>Password
+      <input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required></label>
+      <button class="btn main" style="margin-top:12px" ${busy ? 'disabled' : ''}>${busy ? 'Checking…' : 'Sign in'}</button></form>${home}`);
+  }
+  const row = (g) => `<li><span class="grow">${g.code}${g.names.length ? ` · ${esc(g.names.join(', '))}` : ''}
+    <small class="about">${{ lobby: 'Waiting to start', play: `Playing round ${esc(g.round)}`, over: `Finished round ${esc(g.round)}` }[g.phase] || 'Unreadable'}, ${ago(g.seen)}</small></span>
+    <button class="link" data-do="${g.closed ? 'reactivate' : 'deactivate'}" data-arg="${g.code}" aria-label="${g.closed ? 'Reactivate' : 'Deactivate'} game ${g.code}" ${busy ? 'disabled' : ''}>${g.closed ? 'Reactivate' : 'Deactivate'}</button></li>`;
+  const list = (title, games) => (games.length ? `<h2>${title} (${games.length})</h2><ul class="seats">${games.map(row).join('')}</ul>` : '');
+  const { games } = admin;
+  return page(`<h1>All games</h1>
+    ${!games ? `<p class="lead">${busy ? 'Loading…' : 'Couldn’t load the games.'}</p>` : games.length ? '' : '<p class="lead">There are no games yet.</p>'}
+    ${games ? list('Active', games.filter((g) => !g.closed)) + list('Deactivated', games.filter((g) => g.closed)) : ''}
+    <button class="btn" data-do="refreshAdmin" ${busy ? 'disabled' : ''}>Refresh</button>
+    <button class="link" data-do="signOut">Sign out</button>${home}`);
 }
 
 function joinScreen(s) {
@@ -335,9 +399,11 @@ function render() {
   if (drag) return; // letting go redraws; replacing a tile under a finger can lose the touch
   const s = state();
   let html;
-  if (!room) html = homeScreen();
+  if (onAdminPage()) html = adminScreen();
+  else if (!room) html = homeScreen();
   else if (!room.loaded) html = page(`${logo}<p class="lead">Finding game ${room.code}…</p><button class="link" data-do="home">Go to the start page</button>`);
   else if (!s) html = page(`${logo}<h1>We can’t find game ${room.code}</h1><p class="lead">Check the code, or ask for the link again.</p><button class="btn main" data-do="home">Go to the start page</button>`);
+  else if (room.ended) html = page(`${logo}<h1>This game has ended</h1><p class="lead">Game ${room.code} was closed. You can start a new one from the start page.</p><button class="btn main" data-do="home">Go to the start page</button>`);
   else if (!pid || !player(pid)) html = joinScreen(s);
   else if (s.phase === 'lobby') html = lobbyScreen(s);
   else html = gameScreen(s);
@@ -357,7 +423,7 @@ function render() {
     if ($('.table')) { $('.table').scrollTop = scroll[0] || 0; $('.rack').scrollTop = scroll[1] || 0; }
     motion.play(places, room, pid);
   }
-  if (s && player(pid)) announce(s);
+  if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) announce(s);
 }
 
 /** Use the largest tiles that fit without scrolling. */
@@ -456,9 +522,21 @@ function takeSeat(id) {
   render();
 }
 
+const setClosed = (code, closed) => adminDo(async () => {
+  await setDeactivated(admin.token, code, closed);
+  admin.games = admin.games.map((g) => (g.code === code ? { ...g, closed } : g));
+});
+
 // ---------- buttons ----------
 const actions = {
   home() { location.hash = ''; },
+  admin() { location.hash = 'admin'; },
+  refreshAdmin,
+  signOut() { if (busy) return; setAdmin(null); render(); },
+  deactivate(code) {
+    confirmBox(`Deactivate game ${code}?`, 'It ends for everyone straight away and leaves their start pages. You can reactivate it later.', 'Deactivate', () => setClosed(code, true));
+  },
+  reactivate(code) { setClosed(code, false); },
   open(code) { location.hash = code; },
   help() { show(HELP); },
   close() { dialog.close(); },
@@ -530,6 +608,9 @@ document.addEventListener('submit', async (e) => {
     const code = cleanCode(value.get('code'));
     if (code.length !== 5) return toast('Game codes have 5 letters.');
     location.hash = code;
+  } else if (form.dataset.submit === 'admin') {
+    await adminDo(async () => { setAdmin(await adminSignIn(value.get('password'))); });
+    if (admin) refreshAdmin();
   } else if (form.dataset.submit === 'name') {
     const name = value.get('name').trim();
     const id = 'p' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(36)).join(''); // rules allow under 20 characters

@@ -15,11 +15,11 @@ export const cleanCode = (c) => (c || '').toUpperCase().replace(/[^A-Z]/g, '').s
 const newCode = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(5)), (x) => LETTERS[x % LETTERS.length]).join('');
 
-async function request(path, method = 'GET', body) {
+async function request(path, method = 'GET', body, token) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 10_000);
   try {
-    const res = await fetch(`${dbUrl()}/${path}.json`, { method, body, signal: ctl.signal, cache: 'no-store' });
+    const res = await fetch(`${dbUrl()}/${path}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`, { method, body, signal: ctl.signal, cache: 'no-store' });
     if (res.ok) return { ok: true, data: await res.json() };
     if (res.status >= 500 || res.status === 429) throw new Error(`server ${res.status}`);
     return { ok: false, status: res.status };
@@ -38,6 +38,71 @@ export async function createRoom(state) {
   throw new Error('The game server refused to start a game. Its rules may not be set up yet (README, step 1).');
 }
 
+/** Has the admin deactivated this game? Undefined when we can't tell. */
+export async function isDeactivated(code) {
+  try {
+    const res = await request(`rooms/${code}/closed`);
+    return res.ok ? res.data === true : undefined;
+  } catch { return undefined; }
+}
+
+// ---------- admin ----------
+// The password is checked by Firebase Authentication, and the database rules only obey its token,
+// so nothing here needs to be secret. The email is just the name of that one account.
+const ADMIN_EMAIL = 'admin@rackety.example';
+export const adminReady = () => !!(dbUrl() && window.RACKETY_API_KEY);
+
+async function authRequest(host, path, body) {
+  try {
+    const res = await fetch(`${window.RACKETY_AUTH || `https://${host}.googleapis.com/v1`}/${path}?key=${encodeURIComponent(window.RACKETY_API_KEY)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status >= 500) throw 0;
+    return await res.json();
+  } catch { throw new Error('Couldn’t sign in. Check your internet and try again.'); }
+}
+
+// Firebase's tokens last an hour. The refresh token lasts until the account is changed, and gets new ones.
+const session = (token, refresh) => ({ token, refresh, until: Date.now() + 50 * 60_000 });
+
+export async function adminRenew(refresh) {
+  const data = await authRequest('securetoken', 'token', { grant_type: 'refresh_token', refresh_token: refresh });
+  if (data.id_token) return session(data.id_token, data.refresh_token);
+  throw Object.assign(new Error('Please sign in again.'), { signedOut: true });
+}
+
+export async function adminSignIn(password) {
+  const data = await authRequest('identitytoolkit', 'accounts:signInWithPassword', { email: ADMIN_EMAIL, password, returnSecureToken: true });
+  if (data.idToken) return session(data.idToken, data.refreshToken);
+  const why = data.error?.message || '';
+  if (/^(INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND)/.test(why)) throw new Error('That password isn’t right.');
+  if (why.startsWith('TOO_MANY_ATTEMPTS')) throw new Error('Too many wrong passwords. Wait a while and try again.');
+  throw new Error('Admin sign-in isn’t set up properly yet (README, step 3).');
+}
+
+async function adminRequest(...args) {
+  let res;
+  try { res = await request(...args); }
+  catch { throw new Error('Couldn’t reach the game server. Check your internet and try again.'); }
+  if (!res.ok) throw new Error('The game server refused. Check its rules are up to date (README, step 3).');
+  return res.data;
+}
+
+/** Every game, most recently used first. Anyone can write to a game, so its contents may be nonsense. */
+export async function listGames(token) {
+  const rooms = (await adminRequest('rooms', 'GET', undefined, token)) || {};
+  return Object.entries(rooms).filter(([code]) => /^[A-Z]{5}$/.test(code)).map(([code, r]) => {
+    const g = { code, closed: r.closed === true, names: [], phase: '', round: 0, seen: Math.max(0, ...Object.values(r.presence || {})) };
+    try {
+      const s = JSON.parse(r.game.s);
+      Object.assign(g, { names: s.players.map((p) => String(p.name)), phase: s.phase, round: s.round });
+    } catch { /* still listed, so it can be deactivated */ }
+    return g;
+  }).sort((a, b) => b.seen - a.seen);
+}
+
+export const setDeactivated = (token, code, closed) => adminRequest(`rooms/${code}/closed`, 'PUT', String(closed), token);
+
 export class Room {
   constructor(code, onChange) {
     this.code = code;
@@ -46,6 +111,7 @@ export class Room {
     this.state = null;
     this.loaded = false; // have we heard from the server at all?
     this.connected = false;
+    this.ended = false; // deactivated by the admin
     this.presence = {};
     this.clockSkew = 0;
     this.pid = null;
@@ -111,12 +177,15 @@ export class Room {
     const [top, child] = path;
     if (!top) {
       this.accept(value?.game);
+      this.ended = value?.closed === true;
       this.presence = value?.presence || {};
       this.loaded = true;
     } else if (top === 'game' && !child) {
       this.accept(value);
     } else if (top === 'game') {
       this.refresh().catch(() => {});
+    } else if (top === 'closed') {
+      this.ended = value === true;
     } else if (top === 'presence') {
       if (child) this.presence[child] = value;
       else this.presence = value || {};
@@ -171,7 +240,7 @@ export class Room {
   }
 
   async beat() {
-    if (!this.pid || document.visibilityState === 'hidden') return;
+    if (!this.pid || this.ended || document.visibilityState === 'hidden') return;
     try {
       const res = await request(`rooms/${this.code}/presence/${this.pid}`, 'PUT', '{".sv":"timestamp"}');
       if (typeof res.data === 'number') {
