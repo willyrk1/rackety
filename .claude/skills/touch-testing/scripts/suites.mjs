@@ -105,6 +105,11 @@ async function gestures(b, ok) {
   p = await b.at(0, '.table .tile');
   await touch.down(p); await touch.move(p, [p[0], p[1] + 40]);
   ok('pulling a table tile downwards drags it', await top() === 0 && await b.js(`return document.querySelectorAll('#ghost .tile').length === 1`));
+  const held = [p[0], p[1] + 40], edge = [p[0], t.b - 10], beyond = [p[0], t.b + 30];
+  await touch.move(held, beyond); await wait(500);
+  ok('carrying a tile over the bottom edge does not scroll', await top() === 0, `scrollTop ${await top()}`);
+  await touch.move(beyond, edge); await wait(800);
+  ok('holding a tile at the bottom edge scrolls', await top() > 20, `scrollTop ${await top()}`);
   await touch.up();
 
   await b.useTouch(false);

@@ -16,7 +16,7 @@ Needs Node 22+ and Chrome or Edge (set `CHROME` to the program if it isn't found
 |---|---|
 | `rack 390x664`, `rack 360x560`, `rack 740x360` | Every drop lands exactly where shown, with 14, 24 and 32 tiles, on and off turn, wherever on the tile the finger is |
 | `table` | Which group catches a tile, by touch and mouse, upright and sideways |
-| `gestures` | The tile is drawn where it will land, letting go below the rack, tapping, an update arriving mid-touch, scrolling an overfull table, mouse |
+| `gestures` | The tile is drawn where it will land, letting go below the rack, tapping, an update arriving mid-touch, scrolling an overfull table (by its strip, and by holding a tile at its edge but not by carrying one across), mouse |
 
 The rack suites ask for reduced motion to save time. The other two run with animations on.
 
