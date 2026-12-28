@@ -29,6 +29,7 @@ let pid = null;
 let draft = null; // this turn's unfinished arrangement: { turn, table, hand, history }
 let selected = new Set();
 let drag = null;
+let replay = null; // the last move being shown again: { key, after, scroll, timer }
 let busy = false;
 let seenTurn = null;
 let seenResult = null;
@@ -73,6 +74,7 @@ function route() {
   const code = codeInUrl();
   if (room?.code === code) return;
   room?.close();
+  endReplay();
   room = null; pid = null; draft = null; seenTurn = null; seenResult = null;
   selected.clear();
   if (dialog.open) dialog.close();
@@ -328,12 +330,47 @@ function lastMove(s) {
   }[l.type];
 }
 
+// ---------- replaying the last move ----------
+const replayKey = () => `${room?.code}:${room?.v}`; // changes with every move
+const tookTile = (s) => ['draw', 'skip'].includes(s.last?.type) && s.drew[s.last.pid] !== undefined;
+const canReplay = (s) => (s.last?.type === 'play' ? !!s.last.before : tookTile(s) && !motion.reduced());
+const replayButton = (s) => (canReplay(s) ? '<button class="link replay" data-do="replay" aria-label="Replay the last move">▶ Replay</button>' : '');
+
+function endReplay() {
+  clearTimeout(replay?.timer);
+  replay = null;
+}
+
+/** Shows the table as it was, then lets the tiles move to where they were played. An unfinished turn is put back at the end. */
+function startReplay() {
+  const s = state();
+  if (drag || busy || replay || !canReplay(s)) return;
+  if (tookTile(s)) return motion.replayDraw(s.last.pid, s.drew[s.last.pid]);
+  const mine = (replay = { key: replayKey(), after: false, scroll: $('.table').scrollTop });
+  render();
+  mine.timer = setTimeout(() => {
+    if (replay !== mine) return;
+    mine.after = true;
+    render();
+    if (replay === mine) mine.timer = setTimeout(stopReplay, motion.remaining() + 1200);
+  }, 1000);
+}
+
+function stopReplay() {
+  if (!replay) return;
+  const { scroll } = replay;
+  endReplay();
+  render();
+  if ($('.table')) $('.table').scrollTop = scroll;
+}
+
 function gameScreen(s) {
   const mine = isMyTurn();
-  const d = mine ? currentDraft() : null;
+  const d = mine && !replay ? currentDraft() : null;
   if (!d) selected.clear();
-  const table = d ? d.table : s.table;
-  const hand = d ? d.hand : s.hands[pid];
+  const table = d ? d.table : replay && !replay.after ? s.last.before : s.table;
+  const placed = replay ? s.table.flat().filter((id) => !s.last.before.flat().includes(id)) : [];
+  const hand = d ? d.hand : replay && !replay.after && s.last.pid === pid ? [...s.hands[pid], ...placed] : s.hands[pid];
   const cur = E.currentPlayer(s);
   const check = d && E.checkPlay(s, pid, table);
   const own = new Set(s.hands[pid]);
@@ -345,17 +382,18 @@ function gameScreen(s) {
 
   let status;
   if (!room.connected) status = '<b>Reconnecting…</b><span>Your game is safe.</span>';
-  else if (over) status = `<b>${s.result.winner === pid ? 'You won!' : `${esc(nameOf(s.result.winner))} won!`}</b><button class="btn small" data-do="results">See scores</button>`;
-  else if (mine) status = `<b>Your turn</b><span>${lastMove(s)}</span>`;
-  else if (!room.isOnline(cur.id)) status = `<span>${esc(cur.name)} seems to be away.</span><button class="btn small" data-do="skip" data-arg="${cur.id}">Skip their turn</button>`;
-  else status = `<b>${esc(cur.name)}’s turn</b><span>${lastMove(s)}</span>`;
+  else if (replay) status = `<b>Replay</b><span>${lastMove(s)}</span>`;
+  else if (over) status = `<b>${s.result.winner === pid ? 'You won!' : `${esc(nameOf(s.result.winner))} won!`}</b>${replayButton(s)}<button class="btn small" data-do="results">See scores</button>`;
+  else if (mine) status = `<b>Your turn</b><span>${lastMove(s)}${replayButton(s)}</span>`;
+  else if (!room.isOnline(cur.id)) status = `<span>${esc(cur.name)} seems to be away.</span>${replayButton(s)}<button class="btn small" data-do="skip" data-arg="${cur.id}">Skip their turn</button>`;
+  else status = `<b>${esc(cur.name)}’s turn</b><span>${lastMove(s)}${replayButton(s)}</span>`;
 
   const groups = table.map((g, i) => {
     const a = E.analyse(g);
     const locked = d && lockedGroup(g);
     const tiles = a.tiles.map(({ id, as }) => tile(id, {
       as, live: !!d && !locked,
-      cls: own.has(id) ? 'mine' : s.at[id] > s.t - s.players.length ? 'recent' : '',
+      cls: replay ? (placed.includes(id) ? 'recent' : '') : own.has(id) ? 'mine' : s.at[id] > s.t - s.players.length ? 'recent' : '',
     })).join('');
     const plus = d && selected.size && !locked && !g.every((x) => selected.has(x))
       ? `<button class="plus" data-do="put" data-arg="g${i}" aria-label="Put selected tiles here">+</button>` : '';
@@ -382,14 +420,16 @@ function gameScreen(s) {
     } else {
       actions += `<button class="btn main" data-do="draw" ${busy ? 'disabled' : ''}>${busy ? 'One moment…' : s.pool.length ? 'Take a tile' : 'Pass'}</button>`;
     }
+  } else if (replay) {
+    actions = '<button class="btn main" data-do="stopReplay">Stop replay</button>';
   } else if (over) {
     actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>Play another round</button>`;
   } else {
     hint = `${plural(s.pool.length, 'tile')} left to take`;
   }
-  actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>${actions}`;
+  if (!replay) actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>${actions}`;
 
-  const rack = rackOrder(hand).map((id) => tile(id, { live: !over, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
+  const rack = rackOrder(hand).map((id) => tile(id, { live: !over && !replay, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
   return `<main class="game ${d ? 'myturn' : ''}">
     <nav class="players">${chips}<button class="chip menu" data-do="menu" aria-label="Menu">☰</button></nav>
     <div class="status ${room.connected ? '' : 'offline'}">${status}</div>
@@ -403,6 +443,7 @@ let lastHtml = '';
 function render() {
   if (drag) return; // letting go redraws; replacing a tile under a finger can lose the touch
   const s = state();
+  if (replay && replay.key !== replayKey()) endReplay(); // somebody has moved: show that instead
   let html;
   if (onAdminPage()) html = adminScreen();
   else if (!room) html = homeScreen();
@@ -426,8 +467,11 @@ function render() {
     const now = $('.chip.turn');
     if (now) now.parentElement.scrollLeft = now.offsetLeft - 8; // keep whoever's turn it is in view
     if ($('.table')) { $('.table').scrollTop = scroll[0] || 0; $('.rack').scrollTop = scroll[1] || 0; }
-    motion.play(places, room, pid);
+    if (replay?.after) $('.table .tile.recent')?.scrollIntoView({ block: 'nearest' });
+    motion.play(places, room, pid, !!replay?.after);
   }
+  // First in the title, so it still shows when the tab or taskbar button cuts it short.
+  document.title = s && pid && !room.ended && isMyTurn() ? '(YOUR TURN) Rackety' : 'Rackety';
   if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) announce(s);
 }
 
@@ -462,7 +506,6 @@ addEventListener('resize', () => { if (!drag) { motion.settle(); fit(); } });
 function announce(s) {
   const key = turnKey();
   const watched = seenTurn !== null; // not when opening a round that was already over
-  document.title = s.phase === 'play' && isMyTurn() ? '● Your turn! Rackety' : 'Rackety';
   if (s.phase === 'play' && key !== seenTurn) {
     seenTurn = key;
     seenResult = null;
@@ -507,6 +550,7 @@ const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.<
   <li><b>After that,</b> you can add to any group on the table, or move its tiles around to make new ones. Everything has to be a proper run or set when you finish.</li>
   <li><b>A star</b> can stand in for any tile. Getting caught with one costs 30 points.</li>
   <li><b>Can’t play?</b> Take a tile, and your turn ends.</li>
+  <li><b>Missed a move?</b> Press Replay above the table to watch the last one again.</li>
   <li><b>Lost your connection?</b> Just open the link again. Nothing is lost.</li></ul>
   <div class="stack"><button class="btn main" data-do="close">Got it</button></div>`;
 
@@ -579,6 +623,8 @@ const actions = {
     render();
   },
   results: showResults,
+  replay: startReplay,
+  stopReplay,
   player(id) {
     const s = state();
     if (id === pid) return actions.menu();

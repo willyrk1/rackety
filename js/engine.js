@@ -217,13 +217,14 @@ export function playTiles(state, pid, table) {
   if (!check.ok) throw new RuleError(check.why);
   const s = clone(state);
   const played = new Set(check.played);
+  const before = s.table; // kept so the move can be replayed
   s.table = table.map((g) => analyse(g).tiles.map((x) => x.id));
   s.hands[pid] = s.hands[pid].filter((i) => !played.has(i));
   s.opened[pid] = true;
   for (const i of played) s.at[i] = s.t;
   s.passes = 0;
   delete s.drew[pid];
-  s.last = { type: 'play', pid, count: played.size };
+  s.last = { type: 'play', pid, count: played.size, before };
   if (!s.hands[pid].length) return finish(s, pid);
   advance(s);
   return s;

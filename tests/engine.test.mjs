@@ -60,6 +60,7 @@ test('rearranging keeps every table tile and rejects cheating', () => {
   const s = rig([T(1, 7), T(2, 7), T(3, 1)], [on]);
   const ok = E.playTiles(s, 'p0', [on.slice(0, 3), [T(0, 7), T(1, 7), T(2, 7)]]);
   assert.equal(ok.table.length, 2);
+  assert.deepEqual(ok.last.before, [on]); // what a replay starts from
   assert.throws(() => E.playTiles(s, 'p0', [[T(0, 7), T(1, 7), T(2, 7)]]), /has to stay/);
   assert.throws(() => E.playTiles(s, 'p0', [on, [T(1, 8), T(2, 8), T(3, 8)]]), /aren’t your/);
   assert.throws(() => E.playTiles(s, 'p0', [on]), /at least one/);
