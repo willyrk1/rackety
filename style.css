@@ -130,6 +130,10 @@ dialog h2 { font-size: 24px; margin-bottom: 10px; }
 dialog p, dialog li { font-size: 17px; line-height: 1.45; text-wrap: pretty; }
 dialog .stack { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
 dialog ul { padding-left: 20px; display: grid; gap: 8px; margin: 10px 0 0; }
+dialog label { display: block; margin-top: 12px; }
+dialog input { min-height: 48px; font-size: 17px; border: 1px solid var(--line); }
+dialog p.small { font-size: 15px; color: var(--muted); margin-top: 16px; }
+dialog p.note { font-weight: 600; margin-top: 12px; }
 dialog .link { color: var(--muted); }
 .scores { width: 100%; border-collapse: collapse; font-size: 18px; margin-top: 12px; font-variant-numeric: tabular-nums; }
 .scores th { font-size: 14px; color: var(--muted); font-weight: 600; }

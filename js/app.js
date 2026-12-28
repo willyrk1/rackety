@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import { Room, createRoom, cleanCode, dbUrl, peekGame, adminReady, adminSignIn, adminRenew, listGames, setDeactivated } from './net.js';
 import * as motion from './motion.js';
+import * as slack from './slack.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -125,8 +126,10 @@ async function act(action) {
   if (busy) return false;
   busy = true;
   render();
+  const at = room, t = state()?.t;
   try {
-    await room.commit(action);
+    await at.commit(action);
+    if (at.state.t !== t) tellNext(at);
     return true;
   } catch (e) {
     toast(e.message);
@@ -135,6 +138,14 @@ async function act(action) {
     busy = false;
     render();
   }
+}
+
+/** Tell whoever is next on Slack, if this game has it set up. */
+async function tellNext({ state: s, code }) {
+  const next = E.currentPlayer(s);
+  if (!s.slack || !next || next.id === pid) return;
+  const sent = await slack.post(s.slack.url, slack.turnText(s.slack, next.name, moveText(s, null), linkFor(code)));
+  if (!sent) toast(`Slack didn’t take the message, so ${next.name} may not know it’s their turn.`);
 }
 
 // ---------- this turn's arrangement ----------
@@ -316,17 +327,20 @@ function lobbyScreen(s) {
     <ul class="seats">${s.players.map((p) => `<li>${dot(p.id)}<span class="grow">${esc(p.name)}${p.id === pid ? ' <small>(you)</small>' : ''}</span>
       ${p.id === pid ? '' : `<button class="link" data-do="remove" data-arg="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>`}</li>`).join('')}</ul>
     <button class="btn ${n < 2 ? '' : 'main'}" data-do="start" ${n < 2 || busy ? 'disabled' : ''}>${n < 2 ? 'Waiting for someone to join…' : `Start with ${n} players`}</button>
+    <button class="link" data-do="slack">Slack notifications: ${s.slack ? 'on' : 'off'}</button>
     <button class="link" data-do="help">How to play</button>`);
 }
 
-function lastMove(s) {
+const lastMove = (s) => esc(moveText(s, pid));
+/** What just happened, as `reader` would say it. */
+function moveText(s, reader) {
   const l = s.last;
   if (!l) return '';
-  if (l.type === 'left') return `${esc(l.name)} left the game`;
-  const who = l.pid === pid ? 'You' : esc(nameOf(l.pid));
+  if (l.type === 'left') return `${l.name} left the game`;
+  const who = l.pid === reader ? 'You' : s.players.find((p) => p.id === l.pid)?.name || 'Someone';
   return {
     play: `${who} played ${plural(l.count, 'tile')}`, draw: `${who} took a tile`,
-    pass: `${who} passed`, skip: `${who} ${l.pid === pid ? 'were' : 'was'} skipped`,
+    pass: `${who} passed`, skip: `${who} ${l.pid === reader ? 'were' : 'was'} skipped`,
   }[l.type];
 }
 
@@ -554,6 +568,32 @@ const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.<
   <li><b>Lost your connection?</b> Just open the link again. Nothing is lost.</li></ul>
   <div class="stack"><button class="btn main" data-do="close">Got it</button></div>`;
 
+function slackBox() {
+  const s = state();
+  const now = s.slack || store.get('slack', null); // what this device used last time saves typing
+  show(`<h2>Slack notifications</h2><p>${s.slack ? 'On. ' : ''}Posts in a Slack channel each time it’s somebody’s turn. One person sets this up for everyone.</p>
+    <form data-submit="slack"><label>Webhook address
+      <input name="url" autocomplete="off" spellcheck="false" placeholder="https://hooks.slack.com/services/…" value="${esc(now?.url || '')}"></label>
+      <p class="small">Slack member IDs, so each person’s phone buzzes. In Slack: open their profile, ⋮, Copy member ID.</p>
+      ${s.players.map((p) => `<label>${esc(p.name)}<input name="who" data-name="${esc(p.name)}" autocomplete="off" spellcheck="false" placeholder="U… (optional)" value="${esc(slack.memberOf(now, p.name))}"></label>`).join('')}
+      <p class="note" role="status"></p>
+      <div class="stack"><button class="btn main">Save</button><button type="button" class="btn" data-do="testSlack">Send a test message</button>
+      ${s.slack ? '<button type="button" class="btn" data-do="slackOff">Turn off</button>' : ''}<button type="button" class="link" data-do="close">Cancel</button></div></form>`, 'slack');
+}
+const slackNote = (text) => { const n = $('.note', dialog); if (n) n.textContent = text; }; // a toast would be behind the dialog
+/** The settings as typed, or null after saying what is wrong with them. */
+function slackForm() {
+  const url = slack.cleanUrl($('[name=url]', dialog).value);
+  if (!url) return slackNote('That isn’t a webhook address. It starts with https://hooks.slack.com/services/'), null;
+  const members = [];
+  for (const el of dialog.querySelectorAll('[name=who]')) {
+    const id = slack.cleanMember(el.value);
+    if (id === null) return slackNote(`${el.dataset.name}’s member ID doesn’t look right. It starts with U, like U012AB3CD.`), null;
+    members.push([el.dataset.name, id]);
+  }
+  return slack.withMembers(state().slack || store.get('slack', null), url, members);
+}
+
 async function share() {
   const url = linkFor(room.code);
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -590,10 +630,22 @@ const actions = {
   help() { show(HELP); },
   close() { dialog.close(); },
   share,
+  slack: slackBox,
+  async testSlack() {
+    const set = slackForm();
+    if (!set) return;
+    slackNote('Sending…');
+    slackNote(await slack.post(set.url, slack.testText(set, state().players.map((p) => p.name)))
+      ? 'Sent. Look in the Slack channel, then press Save.' : 'Slack didn’t take it. Check the webhook address and your connection.');
+  },
+  async slackOff() {
+    dialog.close();
+    if (await act(({ slack: _, ...s }) => s)) { store.set('slack', null); toast('Slack notifications are off.'); }
+  },
   async create() {
     if (busy) return;
     busy = true; render();
-    try { location.hash = await createRoom(E.newGame()); }
+    try { const set = store.get('slack', null); location.hash = await createRoom({ ...E.newGame(), ...(set && { slack: set }) }); }
     catch (e) { toast(e.message.startsWith('The game server') ? e.message : 'Couldn’t reach the game server. Check your internet and try again.'); }
     finally { busy = false; render(); }
   },
@@ -636,6 +688,7 @@ const actions = {
   menu() {
     show(`<h2>Game ${room.code}</h2><div class="stack"><button class="btn main" data-do="share">Send the link again</button>
       <button class="btn" data-do="help">How to play</button>
+      <button class="btn" data-do="slack">Slack notifications: ${state().slack ? 'on' : 'off'}</button>
       <button class="btn" data-do="mute">Turn sound ${store.get('mute', false) ? 'on' : 'off'}</button>
       <button class="btn" data-do="switchPlayer">I’m not ${esc(nameOf(pid))}</button>
       <button class="btn" data-do="home">Go to the start page</button><button class="link" data-do="close">Close</button></div>`);
@@ -662,6 +715,11 @@ document.addEventListener('submit', async (e) => {
   } else if (form.dataset.submit === 'admin') {
     await adminDo(async () => { setAdmin(await adminSignIn(value.get('password'))); });
     if (admin) refreshAdmin();
+  } else if (form.dataset.submit === 'slack') {
+    const set = slackForm();
+    if (!set) return;
+    dialog.close();
+    if (await act((s) => ({ ...s, slack: set }))) { store.set('slack', set); toast('Slack notifications are on.'); }
   } else if (form.dataset.submit === 'name') {
     const name = value.get('name').trim();
     const id = 'p' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(36)).join(''); // rules allow under 20 characters

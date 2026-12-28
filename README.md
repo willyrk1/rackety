@@ -36,6 +36,16 @@ You only type the password once per device: it stays signed in, across updates t
 
 Deactivating ends a game for everyone in it and takes it off their start pages. Nothing is deleted, so it can be reactivated.
 
+### 4. Slack notifications (optional)
+
+The game can post in a Slack channel when it's somebody's turn. Everyone who wants them has to be in your Slack workspace.
+
+1. At <https://api.slack.com/apps>, choose **Create New App → Pick features**, name it and pick your workspace. The only feature it needs is **Incoming Webhooks** (`incoming-webhook`); leave events empty.
+2. Slack asks for a channel when it installs the app: pick one that all the players are in. Then, in the app's settings, open **Incoming Webhooks** and copy the webhook address. If there isn't one, turn the feature on and choose **Add New Webhook**.
+3. In a game, open **☰ → Slack notifications**. Paste the address, fill in each player's Slack member ID (in Slack: their profile → ⋮ → **Copy member ID**), send a test message and press **Save**.
+
+That device adds the same settings to every new game it starts. **Never put the address in this repository**: Slack switches off addresses it finds in public. It is stored with the game, so anyone with the game's link could find it and post in that channel, but not read anything. To revoke it, remove the webhook in the Slack app's settings.
+
 ## If someone drops out
 
 - **Lost signal, locked phone, closed browser:** open the link again. The device remembers who they are, even mid-turn.
@@ -59,4 +69,4 @@ This is built for people who trust each other. Anyone with a game's link can joi
 `npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase, where the Admin password is `test`. `npm test` checks the rules.
 To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
 
-`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens, `js/motion.js` the animation. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).
+`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens, `js/motion.js` the animation, `js/slack.js` the Slack messages. `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

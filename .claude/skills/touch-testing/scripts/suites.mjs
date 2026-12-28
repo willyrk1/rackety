@@ -195,8 +195,56 @@ const replay = (sizes, moves) => async (b, ok) => {
   ok('reduced motion shows before and after without movement', first === '4' && await b.groups() === '3,3' && await flying() === 0);
 };
 
+/** Slack is replaced inside the page, so nothing is ever posted for real. */
+const slackSuite = async (b, ok) => {
+  await b.start({ calm: true });
+  await b.js(`window.posts=[]; window.reply=200; const real=window.fetch;
+    window.fetch=(u,o)=>String(u).includes('slack.com')?(posts.push({u,text:JSON.parse(o.body.get('payload')).text}),Promise.resolve(new Response('',{status:reply}))):real(u,o)`);
+  const click = async (sel) => { await b.js(`document.querySelector(${JSON.stringify(sel)}).click()`); await wait(500); };
+  const posts = () => b.js('return posts.splice(0)');
+  const fill = (url, ...who) => b.js(`document.querySelector('[name=url]').value=${JSON.stringify(url)}; const w=${JSON.stringify(who)}; document.querySelectorAll('[name=who]').forEach((e,i)=>{e.value=w[i]})`);
+  const note = () => b.js(`return document.querySelector('#dialog .note').textContent`);
+  const game = () => b.js(`return JSON.parse((await (await fetch('/db/rooms/TESTS/game.json')).json()).s)`);
+  const URL = 'https://hooks.slack.com/services/T0/B0/fake';
+
+  await b.deal(0);
+  await click('[data-do=draw]');
+  ok('says nothing until it is set up', (await posts()).length === 0);
+
+  await b.deal(0);
+  await click('[data-do=menu]'); await click('[data-do=slack]');
+  await b.shot('slack-form');
+  await fill('https://example.com/x', '', ''); await click('#dialog .btn.main');
+  ok('refuses other addresses', /isn’t a webhook/.test(await note()) && !(await game()).slack);
+  await fill(URL, '', 'bob'); await click('#dialog .btn.main');
+  ok('refuses a name as a member ID', /Bob’s member ID/.test(await note()), await note());
+  await fill(URL, '', '<@u0bob1234>'); await click('[data-do=testSlack]');
+  const test = await posts();
+  ok('test message', test.length === 1 && test[0].u === URL && test[0].text.includes('*Ann*, <@U0BOB1234>') && /^Sent/.test(await note()), JSON.stringify(test));
+  await b.js('reply=404'); await click('[data-do=testSlack]');
+  ok('says so when Slack refuses', /didn’t take it/.test(await note())); await posts(); await b.js('reply=200');
+  await click('#dialog .btn.main');
+  ok('saved with the game', (await game()).slack?.who.bob === 'U0BOB1234' && (await posts()).length === 0);
+
+  await click('[data-do=draw]');
+  const turn = await posts();
+  ok('tells the next player once', turn.length === 1 && turn[0].text.startsWith('<@U0BOB1234>, it’s your turn') && turn[0].text.includes('Ann took a tile.') && turn[0].text.includes('#TESTS|'), JSON.stringify(turn));
+  await b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json();
+    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(E.drawTile(JSON.parse(v.s),'pb'))})})`); await wait(400);
+  ok('stays quiet about other people’s moves', (await posts()).length === 0 && !!(await game()).slack);
+  await b.js('reply=404'); await click('[data-do=draw]');
+  ok('warns when Slack refuses, and the move still counts', /Slack didn’t take/.test(await b.js(`return document.querySelector('#toast').textContent`)) && (await game()).last.pid === 'pa');
+  await b.js('reply=200'); await posts();
+
+  await b.js(`location.hash=''`); await wait(300); await click('[data-do=create]'); await wait(500);
+  ok('a new game starts with the same settings', await b.js(`const c=location.hash.slice(1); return JSON.parse((await (await fetch('/db/rooms/'+c+'/game.json')).json()).s).slack?.who.bob==='U0BOB1234'`));
+  await b.js(`location.hash='TESTS'`); await wait(500);
+  await click('[data-do=menu]'); await click('[data-do=slack]'); await click('[data-do=slackOff]');
+  ok('can be turned off', !(await game()).slack && await b.js(`return JSON.parse(localStorage.getItem('rackety.slack'))===null`));
+};
+
 // Longest first, so that they don't end up running alone at the end.
 export const suites = {
   'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, gestures,
-  'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true),
+  'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite,
 };

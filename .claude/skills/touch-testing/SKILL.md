@@ -18,6 +18,7 @@ Needs Node 22+ and Chrome or Edge (set `CHROME` to the program if it isn't found
 | `table` | Which group catches a tile, by touch and mouse, upright and sideways |
 | `gestures` | The tile is drawn where it will land, letting go below the rack, tapping, an update arriving mid-touch, scrolling an overfull table (by its strip, and by holding a tile at its edge but not by carrying one across), mouse |
 | `replay …` | Replaying the last move: the old table, the tiles travelling, an unfinished turn put back, Stop, a move arriving meanwhile, a taken tile, the end of a round, reduced motion |
+| `slack` | Setting up Slack, who gets told and when, refusals. Slack is faked inside the page, so nothing is posted |
 
 The rack suites ask for reduced motion to save time. The others run with animations on.
 
