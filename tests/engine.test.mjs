@@ -44,6 +44,20 @@ test('dropping a duplicate splits a long run', () => {
   assert.ok(out.every((g) => E.analyse(g).valid));
   assert.equal(E.addToGroup(run, [T(2, 8)]).length, 1);
 });
+test('taking a tile from the middle splits a run', () => {
+  const run = [3, 4, 5, 6, 7].map((n) => T(2, n));
+  assert.deepEqual(E.takeFromGroup(run, [T(2, 5)]), [[T(2, 3), T(2, 4)], [T(2, 6), T(2, 7)]]);
+  assert.deepEqual(E.takeFromGroup([...run].reverse(), [T(2, 4)]), [[T(2, 3)], [T(2, 5), T(2, 6), T(2, 7)]]);
+  assert.deepEqual(E.takeFromGroup(run, [T(2, 3)]), [run.slice(1)]);
+  assert.deepEqual(E.takeFromGroup(run, [T(2, 7)]), [run.slice(0, 4)]);
+  assert.deepEqual(E.takeFromGroup(run, [T(2, 4), T(2, 5)]), [[T(2, 3)], [T(2, 6), T(2, 7)]]);
+  assert.deepEqual(E.takeFromGroup(run, [T(1, 5)]), [run]);
+  assert.deepEqual(E.takeFromGroup(run, run), []);
+  assert.deepEqual(E.takeFromGroup([T(2, 3), T(2, 4), T(2, 6), J], [J]), [[T(2, 3), T(2, 4)], [T(2, 6)]]);
+  assert.deepEqual(E.takeFromGroup([T(2, 3), T(2, 4), T(2, 6), J], [T(2, 4)]), [[T(2, 3)], [J, T(2, 6)]]);
+  const set = [T(0, 7), T(1, 7), T(2, 7), T(3, 7)];
+  assert.deepEqual(E.takeFromGroup(set, [T(1, 7)]), [[T(0, 7), T(2, 7), T(3, 7)]]);
+});
 test('opening needs 30 and may not touch the table', () => {
   const low = [T(0, 1), T(0, 2), T(0, 3)], high = [T(1, 10), T(1, 11), T(1, 12)];
   const on = [T(3, 4), T(3, 5), T(3, 6)];

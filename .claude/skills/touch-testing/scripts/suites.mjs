@@ -47,6 +47,7 @@ async function table(b, ok) {
     await run('in the new-group box', '3,3,1', (_, __, f) => [(f.l + f.r) / 2 + 20, mid(f)]);
     await run('new group beside a locked one', '3,3,1', (_, g, f) => [Math.max(g.r + 12, f.l + 3), mid(f)], { opened: false });
     await run('from one group to the next', '2,4', (_, g) => [g.l - 4, mid(g)], { from: '.group .tile', i: 2 });
+    await run('out of the middle of a run', '1,1,3,1', (_, __, f) => [(f.l + f.r) / 2 + 20, mid(f)], { from: '.group .tile', i: 1 });
   }
   await b.useTouch(true);
   await b.size(390, 664);

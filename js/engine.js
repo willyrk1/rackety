@@ -105,6 +105,24 @@ export function addToGroup(group, ids) {
   return [all];
 }
 
+/**
+ * Take tiles out of a group. Taking the 5 out of 3-4-5-6-7 leaves two groups, 3-4 and 6-7.
+ * Sets, and groups that aren't a proper run yet, stay in one piece. Returns no groups if nothing is left.
+ */
+export function takeFromGroup(group, ids) {
+  const left = group.filter((i) => !ids.includes(i));
+  if (!left.length) return [];
+  const { valid, tiles } = analyse(group);
+  const number = (t) => (t.as || tileOf(t.id)).n;
+  if (left.length === group.length || !valid || number(tiles[0]) === number(tiles[1])) return [left];
+  const parts = [[]];
+  for (const { id } of tiles) {
+    if (!ids.includes(id)) parts.at(-1).push(id);
+    else if (parts.at(-1).length) parts.push([]);
+  }
+  return parts.filter((p) => p.length);
+}
+
 export const handPoints = (ids) => sum(ids.map((i) => (isJoker(i) ? JOKER_PENALTY : tileOf(i).n)));
 
 // ---------- table and lobby ----------

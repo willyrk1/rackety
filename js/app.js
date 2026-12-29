@@ -185,7 +185,7 @@ function moveTiles(ids, target, before) {
   const table = [];
   for (const g of d.table) {
     if (g === dest) table.push(...E.addToGroup(without(g), ids));
-    else if (without(g).length) table.push(without(g));
+    else table.push(...E.takeFromGroup(g, ids));
   }
   if (target === 'new') table.push([...ids]);
   d.hand = target === 'rack' ? [...without(d.hand), ...ids] : without(d.hand);
