@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import { Room, createRoom, cleanCode, dbUrl, peekGame, adminReady, adminSignIn, adminRenew, listGames, setDeactivated } from './net.js';
 import * as motion from './motion.js';
+import { pack } from './pack.js';
 import * as slack from './slack.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -27,6 +28,7 @@ function rememberSeat(code, pid, name) {
 // ---------- screen state ----------
 let room = null;
 let pid = null;
+let seats = new Map(); // where each tile's group was last shown on the table, by tile id
 let draft = null; // this turn's unfinished arrangement: { turn, table, hand, history }
 let selected = new Set();
 let drag = null;
@@ -190,6 +192,7 @@ function moveTiles(ids, target, before) {
   if (target === 'new') table.push([...ids]);
   d.hand = target === 'rack' ? [...without(d.hand), ...ids] : without(d.hand);
   d.table = table;
+  for (const id of ids) seats.delete(id); // they go where they were put, not where they came from
   d.history.push(undoTo);
   selected.clear();
   store.set('draft', d);
@@ -489,12 +492,42 @@ function render() {
   if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) announce(s);
 }
 
+/**
+ * Puts the groups where they were last shown, and returns a function that then reorders them to leave fewer gaps.
+ * That only changes the screen: each group's data-drop still says which one it is. Nothing is reordered in the
+ * middle of somebody's turn or as a replay lands, when the groups have to stay where people are looking.
+ */
+function seatGroups(el) {
+  const seat = (g) => {
+    const votes = new Map();
+    for (const t of g.querySelectorAll('.tile')) {
+      const n = seats.get(+t.dataset.tile);
+      if (n !== undefined) votes.set(n, (votes.get(n) || 0) + 1);
+    }
+    return [...votes].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1e6; // new groups go last
+  };
+  const spot = $('.fresh-spot', el);
+  const place = (order) => {
+    if (order.some((g, i) => g !== el.children[i])) for (const g of order) el.insertBefore(g, spot);
+  };
+  const groups = [...el.querySelectorAll('.group')].map((g) => [seat(g), g]).sort((a, b) => a[0] - b[0]).map(([, g]) => g);
+  place(groups);
+  if (selected.size || replay?.after || (spot && draft?.history.length)) return () => {};
+  return () => {
+    const css = getComputedStyle(el);
+    const room = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const widths = groups.map((g) => g.getBoundingClientRect().width);
+    place(pack(widths, room, parseFloat(css.columnGap), spot ? parseFloat(getComputedStyle(spot).minWidth) : 0).map((i) => groups[i]));
+  };
+}
+
 /** Use the largest tiles that fit without scrolling. */
 function fit() {
-  const shrink = (el, max, min) => {
+  const shrink = (el, max, min, tidy) => {
     if (!el) return;
     for (let t = max; t >= min; t -= 2) {
       el.style.setProperty('--t', t + 'px');
+      tidy?.();
       if (el.scrollHeight <= el.clientHeight + 1) break;
     }
   };
@@ -511,9 +544,14 @@ function fit() {
     }
     if (t < 38) shrink(rack, 40, 30);
   }
-  shrink($('.table'), big ? 54 : 42, 28);
+  const table = $('.table');
+  const tidy = table && seatGroups(table);
+  shrink(table, big ? 54 : 42, 28, tidy);
   // Still too much to show: leave a strip beside the tiles for a finger to scroll with.
-  for (const [el, slack] of [[rack, 16], [$('.table'), 1]]) el?.classList.toggle('scrolls', el.scrollHeight > el.clientHeight + slack);
+  for (const [el, slack] of [[rack, 16], [table, 1]]) el?.classList.toggle('scrolls', el.scrollHeight > el.clientHeight + slack);
+  if (!table) return;
+  if (table.matches('.scrolls')) tidy(); // the strip makes the rows narrower
+  seats = new Map([...table.querySelectorAll('.group')].flatMap((g, i) => [...g.querySelectorAll('.tile')].map((t) => [+t.dataset.tile, i])));
 }
 addEventListener('resize', () => { if (!drag) { motion.settle(); fit(); } });
 

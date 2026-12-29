@@ -66,7 +66,7 @@ input.code::placeholder { letter-spacing: normal; font-weight: 400; text-transfo
 .status .replay { margin: -10px -8px -10px 4px; color: var(--gold); font-weight: 700; white-space: nowrap; }
 .status.offline { background: #7a2b1f; color: #fff; padding-top: 8px; }
 
-.table { overflow-y: auto; overflow-x: hidden; padding: 8px 10px; background: var(--table-deep); box-shadow: inset 0 2px 8px #0005; display: flex; flex-wrap: wrap; gap: 9px 9px; align-content: flex-start; align-items: flex-start; }
+.table { overflow-y: auto; overflow-x: hidden; padding: 8px; background: var(--table-deep); box-shadow: inset 0 2px 8px #0005; display: flex; flex-wrap: wrap; gap: 9px 6px; align-content: flex-start; align-items: flex-start; }
 .group { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 10px; background: #1b4d56; max-width: 100%; }
 .group.bad { background: #56312c; box-shadow: 0 0 0 2px var(--bad); }
 .group.locked { opacity: .62; }
@@ -99,7 +99,7 @@ input.code::placeholder { letter-spacing: normal; font-weight: 400; text-transfo
 .rack { display: flex; flex-wrap: wrap; gap: 5px 4px; justify-content: center; align-content: flex-start; padding: 8px 6px 9px; border-radius: 12px; border-bottom: 8px solid var(--gold); background: #1b4d56; min-height: 74px; max-height: 40dvh; overflow-y: auto; }
 /* Tiles never scroll under a finger, so when they overflow there is a strip on the right that does. */
 @media (any-pointer: coarse) {
-  .table.scrolls, .rack.scrolls { padding-right: 42px; background-repeat: no-repeat; background-position: right 4px center; background-size: 30px 72px;
+  .table.scrolls, .rack.scrolls { padding-right: 40px; background-repeat: no-repeat; background-position: right 4px center; background-size: 30px 72px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 72'%3E%3Crect width='30' height='72' rx='15' fill='%23fff' opacity='.16'/%3E%3Cpath d='M8 24l7-8 7 8M8 48l7 8 7-8' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 }
 .actions { display: flex; gap: 8px; }

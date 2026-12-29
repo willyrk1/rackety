@@ -57,6 +57,42 @@ async function table(b, ok) {
   await b.shot('table'); await b.touch.up();
 }
 
+/** Groups are reordered on screen to fill the rows, but never in the middle of a turn. */
+async function tidy(b, ok) {
+  const G = [[46, 47, 48, 49], [14, 27, 40], [12, 25, 38, 51], [91, 92, 93, 94], [0, 13, 26], [61, 62, 63, 64], [1, 2, 3, 4], [19, 20, 21, 22, 23],
+    [65, 78, 39], [33, 34, 35, 36], [17, 30, 43], [86, 87, 88], [53, 54, 55], [80, 81, 82, 83], [100, 101, 102], [74, 75, 900, 77], [11, 37, 50], [5, 18, 31], [68, 69, 70], [59, 72, 85]].sort((x, y) => y.length - x.length); // longest first wastes the most space
+  const shown = () => b.js(`return [...document.querySelectorAll('.group')].map(g=>[...g.querySelectorAll('.tile')].map(t=>+t.dataset.tile).sort((a,b)=>a-b).join('-'))`);
+  /** Rows now, and rows if the same groups were in the order they were played. */
+  const rows = () => b.js(`const el=document.querySelector('.table'), now=[...el.querySelectorAll('.group')], spot=el.querySelector('.fresh-spot');
+    const count=()=>new Set([...el.children].map(g=>g.offsetTop)).size, put=(l)=>l.forEach(g=>el.insertBefore(g,spot));
+    const at=(g)=>${JSON.stringify(G)}.findIndex(x=>x.includes(+g.querySelector('.tile').dataset.tile));
+    const tidied=count(); put([...now].sort((a,b)=>at(a)-at(b))); const plain=count(); put(now); return [tidied,plain]`);
+  const all = G.map((g) => [...g].sort((x, y) => x - y).join('-')).sort().join();
+  await b.start();
+  for (const [w, h] of [[411, 640], [360, 560], [740, 360]]) for (const turn of [1, 0]) {
+    await b.size(w, h);
+    await b.deal(turn, seedGroups(G));
+    const [now, plain] = await rows();
+    const name = `${w}x${h} ${turn ? 'waiting' : 'my turn'}`;
+    ok(`${name}: no more rows than before, and every group is there`, now <= plain && (await shown()).sort().join() === all, `${now} rows, ${plain} untidied`);
+    if (w === 411) ok(`${name}: saves rows`, now < plain, `${now} rows, ${plain} untidied`);
+    await wait(1500); await b.shot(`tidy-${w}-${turn ? 'waiting' : 'mine'}`);
+  }
+  await b.size(390, 664);
+  await b.deal(0, seedGroups(G)); await wait(400);
+  let was = await shown();
+  await b.touch.down(await b.at(0)); await b.touch.up();
+  ok('selecting a tile moves nothing', (await shown()).join() === was.join());
+  await b.touch.down(await b.at(0)); await b.touch.up();
+  for (const i of [1, 2]) {
+    was = await shown();
+    const id = (await b.ids())[0], g = await b.box('.group', i);
+    await b.touch.drag(await b.at(0), [(g.l + g.r) / 2, (g.t + g.b) / 2 + TOUCH_LIFT]); await wait(400);
+    const got = await shown();
+    ok(`a tile lands in the group it is dropped on (${i}), and the others stay`, got[i].split('-').includes(String(id)) && got.length === was.length && got.every((x, k) => k === i || x === was[k]), got.join(' '));
+  }
+}
+
 async function gestures(b, ok) {
   const { touch } = b;
   await b.start();
@@ -246,6 +282,6 @@ const slackSuite = async (b, ok) => {
 
 // Longest first, so that they don't end up running alone at the end.
 export const suites = {
-  'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, gestures,
+  'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, tidy, gestures,
   'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite,
 };
