@@ -1,6 +1,8 @@
 // Pure game rules. No DOM, no network. Every action takes a state and returns a new one,
 // or throws RuleError with a message that is fit to show to a player.
 
+import { startLog, record, finishedLog } from './history.js';
+
 export class RuleError extends Error {}
 
 export const COLORS = [
@@ -163,7 +165,8 @@ export function removePlayer(state, pid) {
     if (s.turn >= s.players.length) s.turn = 0;
     if (wasTurn) s.t++;
     s.passes = 0;
-    if (s.players.length < 2) { s.phase = 'lobby'; s.table = []; s.pool = []; }
+    record(s, pid, 'x');
+    if (s.players.length < 2) { s.phase = 'lobby'; s.table = []; s.pool = []; delete s.log; }
   }
   for (const k of ['hands', 'opened', 'scores', 'drew']) delete s[k][pid];
   s.last = { type: 'left', name: gone.name };
@@ -174,12 +177,15 @@ export function startRound(state, rnd = Math.random) {
   const s = clone(state);
   if (s.phase === 'play') throw new RuleError('The round has already started.');
   if (s.players.length < 2) throw new RuleError('You need at least 2 players.');
+  const played = finishedLog(s); // the round before stays available for review
+  if (played) s.prev = played; else delete s.prev;
   const deck = shuffle(fullDeck(s.players.length), rnd);
   s.hands = {}; s.opened = {}; s.drew = {}; s.table = []; s.at = {};
   for (const p of s.players) { s.hands[p.id] = deck.splice(0, HAND_SIZE); s.opened[p.id] = false; }
   s.pool = deck;
   s.turn = s.round === 0 ? Math.floor(rnd() * s.players.length) : (s.turn + 1) % s.players.length;
   s.round++; s.t++; s.passes = 0; s.phase = 'play'; s.last = null; s.result = null;
+  s.log = startLog(s);
   return s;
 }
 
@@ -243,6 +249,7 @@ export function playTiles(state, pid, table) {
   s.passes = 0;
   delete s.drew[pid];
   s.last = { type: 'play', pid, count: played.size, before };
+  record(s, pid, 'p', [before, s.table]);
   if (!s.hands[pid].length) return finish(s, pid);
   advance(s);
   return s;
@@ -258,9 +265,11 @@ export function drawTile(state, pid, by) {
     s.hands[pid].push(id);
     s.drew[pid] = id;
     s.passes = 0;
+    record(s, pid, by ? 's' : 'd', [id]);
     s.last = { type: by ? 'skip' : 'draw', pid };
   } else {
     s.passes++;
+    record(s, pid, by ? 's' : 'd');
     s.last = { type: by ? 'skip' : 'pass', pid };
     if (s.passes >= s.players.length) {
       const low = [...s.players].sort((a, b) => handPoints(s.hands[a.id]) - handPoints(s.hands[b.id]))[0];

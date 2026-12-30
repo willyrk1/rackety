@@ -141,6 +141,18 @@ dialog .link { color: var(--muted); }
 .scores th:first-child, .scores td:first-child { text-align: left; overflow-wrap: anywhere; }
 .scores tr.win td { font-weight: 800; }
 
+dialog[data-kind="review"] { width: min(96vw, 560px); max-height: 94dvh; padding: 18px 16px 0; }
+.turns { list-style: none; padding: 0 !important; margin: 14px 0 0; display: grid; gap: 10px; }
+.turns li { border: 1px solid var(--line); border-radius: 14px; padding: 10px; display: grid; gap: 6px; }
+.turns li.missed { border: 2px solid var(--gold); }
+.turns h3 { margin: 0; font-size: 17px; display: flex; justify-content: space-between; gap: 8px; }
+.turns h3 small { font-size: 15px; font-weight: 600; color: var(--muted); }
+.move { min-height: 48px; width: 100%; border-radius: 10px; padding: 6px 10px; background: #eaf0f1; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; text-align: left; font-size: 16px; font-weight: 600; }
+p.move { background: none; font-weight: 400; color: var(--muted); }
+.missed .move:last-child { background: #ffedc4; }
+.faces { display: flex; flex-wrap: wrap; gap: 3px; --t: 26px; }
+.review .foot { position: sticky; bottom: 0; background: var(--sheet); padding: 12px 0 16px; margin-top: 4px; }
+
 /* phone on its side: rack and buttons share a row */
 @media (max-height: 480px) and (min-width: 560px) {
   .tray { display: grid; grid-template-columns: 1fr 190px; gap: 4px 8px; }

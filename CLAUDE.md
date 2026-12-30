@@ -17,6 +17,12 @@ The README covers setup, house rules and what each file does.
 - `database.rules.json` is only a copy. Pushing it changes nothing until the user pastes it into Firebase (Realtime Database → Rules → Publish), so tell them whenever it changes, and keep the site working with the old rules until then.
 - `tools/dev-server.mjs` imitates those rules by hand. Change both together. The real rules have no automated test.
 
+## Reviewing a round
+
+- The game keeps a short log of the round (`s.log`) and of the one before (`s.prev`). Everything has to fit in the rules' 20,000 characters, so keep it compact.
+- Anything new that changes a rack or the table during a round must also call `record` in `js/engine.js`. A log that doesn't lead to how the round ended is thrown away, and the review isn't offered.
+- "Best" means most tiles, then fewest stars. `tests/review.test.mjs` compares the solver with trying everything. Six players with 3 or 4 stars is its slow case (about 2 seconds a turn on a PC), so time that after changing it.
+
 ## Admin page
 
 - It lives at `#admin`. Real game codes have no vowels, so none can clash with it.

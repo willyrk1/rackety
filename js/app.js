@@ -3,6 +3,7 @@ import { Room, createRoom, cleanCode, dbUrl, peekGame, adminReady, adminSignIn, 
 import * as motion from './motion.js';
 import { pack } from './pack.js';
 import * as slack from './slack.js';
+import { finishedLog, turnsOf } from './history.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -32,7 +33,8 @@ let seats = new Map(); // where each tile's group was last shown on the table, b
 let draft = null; // this turn's unfinished arrangement: { turn, table, hand, history }
 let selected = new Set();
 let drag = null;
-let replay = null; // the last move being shown again: { key, after, scroll, timer }
+let replay = null; // a move being shown again: { key, after, scroll, timer, move, back }. `back` is set when it came from the review
+let review = null; // this player's turns in a finished round next to the best ones: { log, turns, worker, scroll }
 let busy = false;
 let seenTurn = null;
 let seenResult = null;
@@ -77,7 +79,7 @@ function route() {
   const code = codeInUrl();
   if (room?.code === code) return;
   room?.close();
-  endReplay();
+  endReplay(); endReview();
   room = null; pid = null; draft = null; seenTurn = null; seenResult = null;
   selected.clear();
   if (dialog.open) dialog.close();
@@ -363,7 +365,17 @@ function startReplay() {
   const s = state();
   if (drag || busy || replay || !canReplay(s)) return;
   if (tookTile(s)) return motion.replayDraw(s.last.pid, s.drew[s.last.pid]);
-  const mine = (replay = { key: replayKey(), after: false, scroll: $('.table').scrollTop });
+  const before = s.last.before.flat();
+  const placed = s.table.flat().filter((id) => !before.includes(id));
+  runReplay({
+    text: lastMove(s), placed, tables: [s.last.before, s.table],
+    hands: [s.last.pid === pid ? [...s.hands[pid], ...placed] : s.hands[pid], s.hands[pid]],
+  });
+}
+
+/** `move` is { text, placed, tables, hands }, the last two as [before, after]. */
+function runReplay(move, back = null) {
+  const mine = (replay = { key: replayKey(), after: false, scroll: $('.table').scrollTop, move, back });
   render();
   mine.timer = setTimeout(() => {
     if (replay !== mine) return;
@@ -375,19 +387,20 @@ function startReplay() {
 
 function stopReplay() {
   if (!replay) return;
-  const { scroll } = replay;
+  const { scroll, back } = replay;
   endReplay();
   render();
   if ($('.table')) $('.table').scrollTop = scroll;
+  if (back && !dialog.open) showReview();
 }
 
 function gameScreen(s) {
   const mine = isMyTurn();
   const d = mine && !replay ? currentDraft() : null;
   if (!d) selected.clear();
-  const table = d ? d.table : replay && !replay.after ? s.last.before : s.table;
-  const placed = replay ? s.table.flat().filter((id) => !s.last.before.flat().includes(id)) : [];
-  const hand = d ? d.hand : replay && !replay.after && s.last.pid === pid ? [...s.hands[pid], ...placed] : s.hands[pid];
+  const table = d ? d.table : replay ? replay.move.tables[+replay.after] : s.table;
+  const placed = replay ? replay.move.placed : [];
+  const hand = d ? d.hand : replay ? replay.move.hands[+replay.after] : s.hands[pid];
   const cur = E.currentPlayer(s);
   const check = d && E.checkPlay(s, pid, table);
   const own = new Set(s.hands[pid]);
@@ -399,7 +412,7 @@ function gameScreen(s) {
 
   let status;
   if (!room.connected) status = '<b>Reconnecting…</b><span>Your game is safe.</span>';
-  else if (replay) status = `<b>Replay</b><span>${lastMove(s)}</span>`;
+  else if (replay) status = `<b>Replay</b><span>${replay.move.text}</span>`;
   else if (over) status = `<b>${s.result.winner === pid ? 'You won!' : `${esc(nameOf(s.result.winner))} won!`}</b>${replayButton(s)}<button class="btn small" data-do="results">See scores</button>`;
   else if (mine) status = `<b>Your turn</b><span>${lastMove(s)}${replayButton(s)}</span>`;
   else if (!room.isOnline(cur.id)) status = `<span>${esc(cur.name)} seems to be away.</span>${replayButton(s)}<button class="btn small" data-do="skip" data-arg="${cur.id}">Skip their turn</button>`;
@@ -438,7 +451,7 @@ function gameScreen(s) {
       actions += `<button class="btn main" data-do="draw" ${busy ? 'disabled' : ''}>${busy ? 'One moment…' : s.pool.length ? 'Take a tile' : 'Pass'}</button>`;
     }
   } else if (replay) {
-    actions = '<button class="btn main" data-do="stopReplay">Stop replay</button>';
+    actions = '<button class="btn main" data-do="stopReplay">' + (replay.back ? 'Back to the review' : 'Stop replay') + '</button>';
   } else if (over) {
     actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>Play another round</button>`;
   } else {
@@ -446,7 +459,7 @@ function gameScreen(s) {
   }
   if (!replay) actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>${actions}`;
 
-  const rack = rackOrder(hand).map((id) => tile(id, { live: !over && !replay, badge: s.drew[pid] === id ? '<span class="new">new</span>' : '' })).join('');
+  const rack = rackOrder(hand).map((id) => tile(id, { live: !over && !replay, badge: (replay?.back ? replay.move.took : s.drew[pid]) === id ? '<span class="new">new</span>' : '' })).join('');
   return `<main class="game ${d ? 'myturn' : ''}">
     <nav class="players">${chips}<button class="chip menu" data-do="menu" aria-label="Menu">☰</button></nav>
     <div class="status ${room.connected ? '' : 'offline'}">${status}</div>
@@ -460,7 +473,8 @@ let lastHtml = '';
 function render() {
   if (drag) return; // letting go redraws; replacing a tile under a finger can lose the touch
   const s = state();
-  if (replay && replay.key !== replayKey()) endReplay(); // somebody has moved: show that instead
+  // Somebody has moved: show that instead. A review is about an older round, so it can carry on.
+  if (replay && (replay.back ? s?.phase === 'lobby' : replay.key !== replayKey())) endReplay();
   let html;
   if (onAdminPage()) html = adminScreen();
   else if (!room) html = homeScreen();
@@ -489,7 +503,7 @@ function render() {
   }
   // First in the title, so it still shows when the tab or taskbar button cuts it short.
   document.title = s && pid && !room.ended && isMyTurn() ? '(YOUR TURN) Rackety' : 'Rackety';
-  if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) announce(s);
+  if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) { announce(s); if (dialog.open && dialog.dataset.kind === 'review') drawReview(); }
 }
 
 /**
@@ -590,7 +604,105 @@ function showResults() {
   show(`<h2>${winner === pid ? 'You won the round!' : `${esc(nameOf(winner))} won the round`}</h2>
     <p>${blocked ? 'Nobody could play, so the smallest rack wins.' : 'They used every tile on their rack.'.replace('They', winner === pid ? 'You' : 'They').replace('their', winner === pid ? 'your' : 'their')}</p>
     <table class="scores"><tr><th>Player</th><th>This round</th><th>Total</th></tr>${rows}</table>
-    <div class="stack"><button class="btn main" data-do="start">Play another round</button><button class="btn" data-do="close">Look at the table</button></div>`, 'results');
+    <div class="stack"><button class="btn main" data-do="start">Play another round</button>${canReview(s) ? '<button class="btn" data-do="review">Review my moves</button>' : ''}<button class="btn" data-do="close">Look at the table</button></div>`, 'results');
+}
+
+// ---------- reviewing a finished round ----------
+/** The latest finished round, which stays available while the next one is played. */
+const reviewLog = (s) => (s.phase === 'over' ? finishedLog(s) : s.prev);
+const canReview = (s) => !!reviewLog(s)?.ids.includes(pid);
+
+function endReview() {
+  review?.worker?.terminate();
+  review = null;
+}
+
+function openReview() {
+  const log = reviewLog(state());
+  if (!log) return;
+  if (JSON.stringify(review?.log) !== JSON.stringify(log) || review.pid !== pid) {
+    endReview();
+    const mine = (review = { log, pid, turns: turnsOf(log, pid), scroll: 0 });
+    const ask = mine.turns.map(({ table, hand, opened }) => ({ table, hand, opened }));
+    const found = (i, best) => {
+      if (review !== mine) return;
+      // Never claim less than what was really played.
+      mine.turns[i].best = best && best.played.length > mine.turns[i].played.length ? best : null;
+      if (dialog.open && dialog.dataset.kind === 'review') drawReview();
+    };
+    mine.worker = new Worker(new URL('./review-worker.js', import.meta.url), { type: 'module' });
+    mine.worker.onmessage = ({ data }) => found(data.i, data.best);
+    mine.worker.onerror = async () => { // too old a browser for this kind of worker: do it here, a turn at a time
+      mine.worker = null;
+      const { bestMove } = await import('./solver.js');
+      for (const [i, turn] of ask.entries()) {
+        if (review !== mine) return;
+        if (mine.turns[i].best === undefined) found(i, bestMove(turn));
+        await new Promise((r) => setTimeout(r));
+      }
+    };
+    mine.worker.postMessage(ask);
+  }
+  showReview();
+}
+
+function showReview() {
+  if (!review) return;
+  const { scroll } = review;
+  if (dialog.open) dialog.close();
+  show('<div class="review"></div>', 'review');
+  drawReview();
+  dialog.scrollTop = scroll;
+}
+
+const faces = (ids) => sortHand(ids).map((id) => { const f = tileFace(id); return `<span class="tile ${f.cls}" role="img" aria-label="${f.label}">${f.html}</span>`; }).join('');
+
+function drawReview() {
+  const { turns } = review;
+  const s = state();
+  const missed = (t) => t.best.played.length - t.played.length;
+  const done = turns.filter((t) => t.best !== undefined);
+  const short = done.filter((t) => t.best);
+  const tiles = short.reduce((n, t) => n + missed(t), 0);
+  const side = (i, which, label, ids) => `<button class="move" data-do="watch" data-arg="${i}:${which}"><span>▶ ${label}</span><span class="faces">${faces(ids)}</span></button>`;
+  const row = (t, i) => {
+    const verdict = t.best === undefined ? 'Working it out…' : t.best ? `${plural(missed(t), 'more tile')} possible`
+      : t.played.length ? '✓ Best move' : t.opened ? '✓ Nothing to play' : `✓ No ${E.OPENING} points yet`;
+    const did = t.type === 's' ? 'You were skipped' : t.played.length ? `You played ${t.played.length}` : t.took === null ? 'You passed' : 'You took a tile';
+    // Passing changes nothing, so there is nothing to watch.
+    const yours = t.played.length || t.took !== null ? side(i, 'mine', did, t.played.length ? t.played : [t.took]) : `<p class="move">${did}</p>`;
+    return `<li class="${t.best ? 'missed' : ''}"><h3>Turn ${i + 1}<small>${verdict}</small></h3>${yours}${t.best ? side(i, 'best', `Best: play ${t.best.played.length}`, t.best.played) : ''}</li>`;
+  };
+  const summary = done.length < turns.length ? `Checking turn ${done.length + 1} of ${turns.length}…`
+    : short.length ? `You found the best move on ${turns.length - short.length} of ${plural(turns.length, 'turn')}. On the others you could have put down ${plural(tiles, 'more tile')} in all.`
+      : 'You found the best move every time!';
+  const next = s.phase === 'play' && `<p class="note">${isMyTurn() ? 'The next round has started and it’s your turn.' : 'The next round has started.'}</p>`;
+  const html = `<h2>Your moves</h2><p>${summary}</p>${next || ''}
+    <p class="small">The best move is the one that puts down the most tiles. Tap a move to watch it.</p>
+    <ol class="turns">${turns.map(row).join('')}</ol>
+    <div class="stack foot"><button class="btn main" data-do="${s.phase === 'over' ? 'results' : 'close'}">${s.phase === 'over' ? 'Back to the scores' : 'Back to the game'}</button></div>`;
+  const el = $('.review', dialog);
+  if (review.html === html && el.firstChild) return;
+  review.html = html;
+  const at = dialog.scrollTop, on = dialog.contains(document.activeElement) && document.activeElement.dataset.arg;
+  el.innerHTML = html;
+  dialog.scrollTop = at;
+  if (on) $(`[data-arg="${on}"]`, dialog)?.focus({ preventScroll: true });
+}
+
+function watch(arg) {
+  const [i, which] = arg.split(':');
+  const t = review.turns[i], best = which === 'best';
+  if (busy || drag || replay || !$('.table')) return;
+  review.scroll = dialog.scrollTop;
+  dialog.close();
+  const placed = best ? t.best.played : t.played;
+  runReplay({
+    text: `Turn ${+i + 1}: ${best ? `the best move plays ${plural(placed.length, 'tile')}` : placed.length ? `you played ${plural(placed.length, 'tile')}` : `you ${t.type === 's' ? 'were skipped' : 'took a tile'}`}`,
+    placed, took: best ? null : t.took,
+    tables: [t.table, best ? t.best.table : t.tableAfter],
+    hands: [t.hand, best ? t.hand.filter((id) => !placed.includes(id)) : t.handAfter],
+  }, true);
 }
 
 const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.</p><ul>
@@ -603,6 +715,7 @@ const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.<
   <li><b>A star</b> can stand in for any tile. Getting caught with one costs 30 points.</li>
   <li><b>Can’t play?</b> Take a tile, and your turn ends.</li>
   <li><b>Missed a move?</b> Press Replay above the table to watch the last one again.</li>
+  <li><b>What did you miss?</b> After a round, press Review my moves to compare each turn with the best move.</li>
   <li><b>Lost your connection?</b> Just open the link again. Nothing is lost.</li></ul>
   <div class="stack"><button class="btn main" data-do="close">Got it</button></div>`;
 
@@ -713,6 +826,8 @@ const actions = {
     render();
   },
   results: showResults,
+  review: openReview,
+  watch,
   replay: startReplay,
   stopReplay,
   player(id) {
@@ -726,6 +841,7 @@ const actions = {
   menu() {
     show(`<h2>Game ${room.code}</h2><div class="stack"><button class="btn main" data-do="share">Send the link again</button>
       <button class="btn" data-do="help">How to play</button>
+      ${canReview(state()) ? '<button class="btn" data-do="review">Review my moves from the last round</button>' : ''}
       <button class="btn" data-do="slack">Slack notifications: ${state().slack ? 'on' : 'off'}</button>
       <button class="btn" data-do="mute">Turn sound ${store.get('mute', false) ? 'on' : 'off'}</button>
       <button class="btn" data-do="switchPlayer">I’m not ${esc(nameOf(pid))}</button>

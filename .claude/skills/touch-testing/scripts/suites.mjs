@@ -158,6 +158,9 @@ async function gestures(b, ok) {
   ok('mouse on the rack', (await b.ids()).join() === want.join());
 }
 
+/** Waits for at least `n` of these tiles to be moving (played ones are marked .recent), and says how many are. Looking at one fixed moment misses them on a busy computer. */
+const moving = (b, n, which = '') => b.js(`let most=0; for (const end=Date.now()+4000; Date.now()<end && most<${n}; await new Promise(requestAnimationFrame)) most=Math.max(most,document.querySelectorAll('#flights .tile${which}').length); return most`);
+
 const replay = (sizes, moves) => async (b, ok) => {
   await b.start();
   const tap = async (sel) => { await b.touch.down(await b.at(0, sel)); await b.touch.up(); };
@@ -184,11 +187,14 @@ const replay = (sizes, moves) => async (b, ok) => {
     await b.touch.drag(await b.at(0), [spot[0] + 20, spot[1] + 24]); await wait(400);
     const draft = await b.groups(), rack = (await b.ids()).join();
     ok(at + 'an unfinished turn is on the table', draft === '3,3,1', draft);
+    // The page notes every table it shows and how many played tiles are moving, so a busy computer can't make us look too late.
+    await b.js(`window.seen=[]; window.watcher?.disconnect(); (window.watcher=new MutationObserver(()=>seen.push([...document.querySelectorAll('.group')].map(g=>g.querySelectorAll('.tile').length).join()+':'+document.querySelectorAll('#flights .tile.recent').length))).observe(document.body,{childList:true,subtree:true})`);
     await tap('.replay'); await wait(500);
-    ok(at + 'starts from the old table', await b.groups() === '4', await b.groups());
     await b.shot(`replay-before-${w}`);
-    await wait(1100);
-    ok(at + 'then the tiles travel', await b.groups() === '3,3' && await flying() >= 2, `groups ${await b.groups()}, ${await flying()} flying`);
+    await moving(b, 2, '.recent');
+    const seen = await b.js('return seen'), first = seen.indexOf('4:0');
+    ok(at + 'starts from the old table', first >= 0, seen.join(' '));
+    ok(at + 'then the tiles travel', first >= 0 && seen.indexOf('3,3:2') > first, seen.join(' '));
     await b.shot(`replay-moving-${w}`);
     await wait(3200);
     ok(at + 'the unfinished turn comes back', await b.groups() === draft && (await b.ids()).join() === rack && await has('.replay'), await b.groups());
@@ -280,8 +286,67 @@ const slackSuite = async (b, ok) => {
   ok('can be turned off', !(await game()).slack && await b.js(`return JSON.parse(localStorage.getItem('rackety.slack'))===null`));
 };
 
+/** A finished round in which Ann (this device) took a tile, played 3 and played 6, when she could have played 6, 9 and 6. */
+const review = (w, h) => async (b, ok) => {
+  await b.start();
+  await b.size(w, h);
+  const state = (code) => b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(); let s=JSON.parse(v.s); ${code};
+    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(s)})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,900))`);
+  const has = (sel) => b.js(`return !!document.querySelector(${JSON.stringify(sel)})`);
+  const text = (sel) => b.js(`return (document.querySelector(${JSON.stringify(sel)})?.innerText||'').replace(/\\s+/g,' ')`);
+  const tap = async (sel) => {
+    await b.js(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({block:'center'})`);
+    await b.touch.down(await b.at(0, sel)); await b.touch.up(); await wait(300);
+  };
+  const onRack = () => b.js(`return [...document.querySelectorAll('.rack .tile')].map(e=>+e.dataset.tile).sort((a,b)=>a-b).join()`);
+  const open = '#dialog[open][data-kind=review]';
+  // Red 10-11-12, blue 1-2-3, green 5 and 7; the first tile taken is green 6.
+  await b.deal(0, `s.hands.pa=[9,10,11,13,14,15,30,32]; s.hands.pb=[39,41]; s.pool=[1,3,5,60,31]; s.log=(await import('/js/history.js')).startLog(s);`);
+  ok('nothing to review during the first round', !await b.js(`document.querySelector('[data-do=menu]').click(); return !!document.querySelector('#dialog [data-do=review]')`));
+  await b.js(`document.querySelector('#dialog').close()`);
+  await state(`s=E.drawTile(s,'pa'); s=E.drawTile(s,'pb'); s=E.playTiles(s,'pa',[[9,10,11]]); s=E.drawTile(s,'pb')`);
+  await state(`s=E.playTiles(s,'pa',[...s.table,[13,14,15],[30,31,32]])`);
+  ok('offered with the scores', await has('#dialog[data-kind=results] [data-do=review]'));
+  await b.shot(`review-offer-${w}`);
+  await tap('[data-do=review]'); await wait(700);
+  const all = await text('.review');
+  ok('counts what was missed', all.includes('best move on 1 of 3 turns') && all.includes('12 more tiles in all'), all);
+  ok('says what each turn missed', /Turn 1 6 more tiles possible .*Turn 2 6 more tiles possible .*Turn 3 ✓ Best move/.test(all) && !await has('[data-arg="2:best"]'), all);
+  ok('nothing sticks out sideways', await b.js(`const d=document.querySelector('#dialog'); return d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().right<=innerWidth`));
+  await b.shot(`review-${w}`);
+
+  await tap('[data-arg="1:best"]');
+  const scroll = await b.js(`return document.querySelector('#dialog').open`);
+  ok('a tapped move shows on the table', !scroll && await b.groups() === '' && await onRack() === '9,10,11,13,14,15,30,31,32' && /Turn 2: the best move plays 9/.test(await text('.status')), `${await b.groups()} | ${await onRack()} | ${await text('.status')}`);
+  let n = await moving(b, 9, '.recent');
+  ok('its tiles travel from the rack', n === 9 && await b.groups() === '3,3,3' && await onRack() === '', `${n} flying`);
+  await b.shot(`review-moving-${w}`);
+  await wait(3000);
+  ok('then the review is back', await has(open));
+
+  await tap('[data-arg="1:mine"]'); n = await moving(b, 3, '.recent');
+  ok('my own move is shown the same way', n >= 3 && await b.groups() === '3' && await onRack() === '13,14,15,30,31,32', `${n} flying`);
+  await tap('[data-do=stopReplay]');
+  ok('and can be cut short', await has(open));
+  await tap('[data-arg="0:mine"]');
+  const before = await onRack(); n = await moving(b, 1, '[data-tile="31"]');
+  ok('taking a tile is shown too', before === '9,10,11,13,14,15,30,32' && n >= 1 && await onRack() === '9,10,11,13,14,15,30,31,32', before);
+  await tap('[data-do=stopReplay]');
+
+  await tap('[data-arg="1:best"]');
+  await state(`s=E.startRound(s,()=>0.42); s.turn=0`);
+  ok('a new round does not interrupt it', await has('[data-do=stopReplay]'));
+  await tap('[data-do=stopReplay]');
+  ok('but the review says so', await has(open) && /it’s your turn/.test(await text('.review')), await text('.review'));
+  await tap('.review .foot .btn');
+  ok('back to the new round', !await has('#dialog[open]') && (await b.ids()).length === 14);
+  await tap('[data-do=menu]'); await tap('#dialog [data-do=review]');
+  ok('still there from the menu', await has(open) && (await text('.review')).includes('1 of 3 turns'));
+};
+
 // Longest first, so that they don't end up running alone at the end.
 export const suites = {
   'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, tidy, gestures,
+  'review 390x664': review(390, 664), 'review 360x560': review(360, 560), 'review 740x360': review(740, 360),
   'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite,
 };
