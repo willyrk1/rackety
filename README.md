@@ -62,7 +62,7 @@ That device adds the same settings to every new game it starts. **Never put the 
 
 ## Reviewing a round
 
-When a round ends, **Review my moves** compares each of your turns with the best move: the one that puts down the most tiles. Tap either to watch it. It stays in the ☰ menu until the next round ends.
+When a round ends, **Review my moves** compares each of your turns with the best move: the one that puts down the most tiles. Tap either to watch it. It stays in the ☰ menu until the next round ends. If somebody had an older version of the game open, the round can't be reviewed, and the game says so.
 
 ## Good to know
 

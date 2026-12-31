@@ -20,7 +20,7 @@ The README covers setup, house rules and what each file does.
 ## Reviewing a round
 
 - The game keeps a short log of the round (`s.log`) and of the one before (`s.prev`). Everything has to fit in the rules' 20,000 characters, so keep it compact.
-- Anything new that changes a rack or the table during a round must also call `record` in `js/engine.js`. A log that doesn't lead to how the round ended is thrown away, and the review isn't offered.
+- Anything new that changes a rack or the table during a round must also call `record` in `js/engine.js`. A log that doesn't lead to how the round ended is thrown away, and the game says the round can't be reviewed.
 - "Best" means most tiles, then fewest stars. `tests/review.test.mjs` compares the solver with trying everything. Six players with 3 or 4 stars is its slow case (about 2 seconds a turn on a PC), so time that after changing it.
 
 ## Admin page

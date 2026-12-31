@@ -308,7 +308,12 @@ const review = (w, h) => async (b, ok) => {
   await state(`s=E.playTiles(s,'pa',[...s.table,[13,14,15],[30,31,32]])`);
   ok('offered with the scores', await has('#dialog[data-kind=results] [data-do=review]'));
   await b.shot(`review-offer-${w}`);
-  await tap('[data-do=review]'); await wait(700);
+  ok('no excuse when it can be reviewed', !await has('#dialog .note'));
+  await tap('#dialog [data-do=close]'); await wait(300);
+  const fits = () => b.js(`return [...document.querySelectorAll('.actions .btn')].every(e=>{const r=e.getBoundingClientRect(); return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&e.scrollWidth<=e.clientWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})`);
+  ok('offered on the table too', await has('.actions [data-do=review]') && await fits());
+  await b.shot(`review-table-${w}`);
+  await tap('.actions [data-do=review]'); await wait(700);
   const all = await text('.review');
   ok('counts what was missed', all.includes('best move on 1 of 3 turns') && all.includes('12 more tiles in all'), all);
   ok('says what each turn missed', /Turn 1 6 more tiles possible .*Turn 2 6 more tiles possible .*Turn 3 ✓ Best move/.test(all) && !await has('[data-arg="2:best"]'), all);
@@ -342,6 +347,16 @@ const review = (w, h) => async (b, ok) => {
   ok('back to the new round', !await has('#dialog[open]') && (await b.ids()).length === 14);
   await tap('[data-do=menu]'); await tap('#dialog [data-do=review]');
   ok('still there from the menu', await has(open) && (await text('.review')).includes('1 of 3 turns'));
+
+  // Bob's older version takes a tile without writing it down.
+  await b.js(`document.querySelector('#dialog').close()`);
+  await b.deal(0, `s.hands.pa=[9,10,11]; s.hands.pb=[39,41]; s.pool=[1,3,5]; s.log=(await import('/js/history.js')).startLog(s);`);
+  await state(`s=E.drawTile(s,'pa'); const l=JSON.stringify(s.log); s=E.drawTile(s,'pb'); s.log=JSON.parse(l); s.hands.pa=[9,10,11]; s=E.playTiles(s,'pa',[[9,10,11]])`);
+  ok('says why there is no review', /can’t be reviewed/.test(await text('#dialog[data-kind=results] .note')) && !await has('[data-do=review]'), await text('#dialog'));
+  await b.shot(`review-none-${w}`);
+  await tap('#dialog [data-do=close]'); await wait(300);
+  ok('and on the table', /No review this time/.test(await text('.hint')) && await fits(), await text('.hint'));
+  await b.shot(`review-none-table-${w}`);
 };
 
 // Longest first, so that they don't end up running alone at the end.

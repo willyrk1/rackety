@@ -453,7 +453,9 @@ function gameScreen(s) {
   } else if (replay) {
     actions = '<button class="btn main" data-do="stopReplay">' + (replay.back ? 'Back to the review' : 'Stop replay') + '</button>';
   } else if (over) {
-    actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>Play another round</button>`;
+    actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>${canReview(s) ? 'Play again' : 'Play another round'}</button>`;
+    if (canReview(s)) actions = `<button class="btn" data-do="review">Review my moves</button>${actions}`;
+    else if (unrecorded(s)) hint = 'No review this time: someone had an older version of the game open.';
   } else {
     hint = `${plural(s.pool.length, 'tile')} left to take`;
   }
@@ -604,6 +606,7 @@ function showResults() {
   show(`<h2>${winner === pid ? 'You won the round!' : `${esc(nameOf(winner))} won the round`}</h2>
     <p>${blocked ? 'Nobody could play, so the smallest rack wins.' : 'They used every tile on their rack.'.replace('They', winner === pid ? 'You' : 'They').replace('their', winner === pid ? 'your' : 'their')}</p>
     <table class="scores"><tr><th>Player</th><th>This round</th><th>Total</th></tr>${rows}</table>
+    ${unrecorded(s) ? '<p class="note">This round can’t be reviewed, because someone had an older version of the game open. Before the next round, everyone should refresh the page.</p>' : ''}
     <div class="stack"><button class="btn main" data-do="start">Play another round</button>${canReview(s) ? '<button class="btn" data-do="review">Review my moves</button>' : ''}<button class="btn" data-do="close">Look at the table</button></div>`, 'results');
 }
 
@@ -611,6 +614,8 @@ function showResults() {
 /** The latest finished round, which stays available while the next one is played. */
 const reviewLog = (s) => (s.phase === 'over' ? finishedLog(s) : s.prev);
 const canReview = (s) => !!reviewLog(s)?.ids.includes(pid);
+/** A finished round this player was in, but that wasn't written down in full (see finishedLog). */
+const unrecorded = (s) => s.phase === 'over' && s.result.delta[pid] !== undefined && !finishedLog(s);
 
 function endReview() {
   review?.worker?.terminate();
