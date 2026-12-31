@@ -107,7 +107,7 @@ function helpers(ws, port, shots) {
       let s=E.newGame(); s=E.addPlayer(s,{id:'pa',name:'Ann'}); s=E.addPlayer(s,{id:'pb',name:'Bob'}); s=E.startRound(s,()=>0.42);
       s.turn=${turn}; s.round=${round}; s.t=${round * 10}; s.scores.pa=${round}; ${code}
       const url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json();
-      const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:(v?.v||0)+1,s:JSON.stringify(s)})}); if(!r.ok) throw Error('the server refused the game');
+      const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:(v?.v||0)+1,app:v?.app,s:JSON.stringify(s)})}); if(!r.ok) throw Error('the server refused the game');
       localStorage.setItem('rackety.games',JSON.stringify({TESTS:{pid:'pa',name:'Ann',at:1}})); localStorage.removeItem('rackety.rack'); location.hash='TESTS'`);
     await until('the new round', () => js(`return !!document.querySelector('.chip small')?.textContent.endsWith(' ${round} pts')`));
   };

@@ -21,6 +21,7 @@ Needs Node 22+ and Chrome or Edge (set `CHROME` to the program if it isn't found
 | `replay …` | Replaying the last move: the old table, the tiles travelling, an unfinished turn put back, Stop, a move arriving meanwhile, a taken tile, the end of a round, reduced motion |
 | `review …` | Reviewing a finished round: what was missed, watching either move, a new round starting meanwhile, a round that wasn't written down |
 | `slack` | Setting up Slack, who gets told and when, refusals. Slack is faked inside the page, so nothing is posted |
+| `updates` | Being asked to update: by the site, by a newer copy in the same game, not mid-turn, and playing on with the old database rules |
 
 The rack suites ask for reduced motion to save time. The others run with animations on.
 

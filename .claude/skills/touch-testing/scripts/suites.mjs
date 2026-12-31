@@ -118,7 +118,7 @@ async function gestures(b, ok) {
   was = await b.ids(); p = await b.at(1); q = await b.at(6);
   await touch.down(p);
   await b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json();
-    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(E.drawTile(JSON.parse(v.s),'pb'))})}); await new Promise(r=>setTimeout(r,400))`);
+    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(E.drawTile(JSON.parse(v.s),'pb'))})}); await new Promise(r=>setTimeout(r,400))`);
   await touch.move(p, [q[0] - 10, q[1]]); await touch.up();
   ok('a move arriving mid-touch keeps the drag', (await b.ids()).join() !== was.join() && await b.js(`return document.querySelector('.status').innerText.includes('Your turn')`));
 
@@ -165,7 +165,7 @@ const replay = (sizes, moves) => async (b, ok) => {
   await b.start();
   const tap = async (sel) => { await b.touch.down(await b.at(0, sel)); await b.touch.up(); };
   const move = (code) => b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(), s=JSON.parse(v.s);
-    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(${code})})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,1300))`);
+    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(${code})})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,1300))`);
   const flying = () => b.js(`return document.querySelectorAll('#flights .tile').length`);
   const status = () => b.js(`return document.querySelector('.status').innerText.replace(/\\s+/g,' ')`);
   const onRack = () => b.js(`return [...document.querySelectorAll('.rack .tile')].map(e=>e.dataset.tile).join()`); // tiles have no data-id while they can't be moved
@@ -273,7 +273,7 @@ const slackSuite = async (b, ok) => {
   const turn = await posts();
   ok('tells the next player once', turn.length === 1 && turn[0].text.startsWith('<@U0BOB1234>, it’s your turn') && turn[0].text.includes('Ann took a tile.') && turn[0].text.includes('#TESTS|'), JSON.stringify(turn));
   await b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json();
-    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(E.drawTile(JSON.parse(v.s),'pb'))})})`); await wait(400);
+    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(E.drawTile(JSON.parse(v.s),'pb'))})})`); await wait(400);
   ok('stays quiet about other people’s moves', (await posts()).length === 0 && !!(await game()).slack);
   await b.js('reply=404'); await click('[data-do=draw]');
   ok('warns when Slack refuses, and the move still counts', /Slack didn’t take/.test(await b.js(`return document.querySelector('#toast').textContent`)) && (await game()).last.pid === 'pa');
@@ -291,7 +291,7 @@ const review = (w, h) => async (b, ok) => {
   await b.start();
   await b.size(w, h);
   const state = (code) => b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(); let s=JSON.parse(v.s); ${code};
-    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,s:JSON.stringify(s)})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,900))`);
+    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(s)})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,900))`);
   const has = (sel) => b.js(`return !!document.querySelector(${JSON.stringify(sel)})`);
   const text = (sel) => b.js(`return (document.querySelector(${JSON.stringify(sel)})?.innerText||'').replace(/\\s+/g,' ')`);
   const tap = async (sel) => {
@@ -359,9 +359,72 @@ const review = (w, h) => async (b, ok) => {
   await b.shot(`review-none-table-${w}`);
 };
 
+/** Being asked to update when the site or the game has a newer version than this page. */
+const updates = async (b, ok) => {
+  await b.start();
+  const has = (sel) => b.js(`return !!document.querySelector(${JSON.stringify(sel)})`);
+  const click = async (sel) => { await b.js(`document.querySelector(${JSON.stringify(sel)}).click()`); await wait(300); };
+  const text = (sel) => b.js(`return document.querySelector(${JSON.stringify(sel)})?.innerText||''`);
+  const saved = () => b.js(`return (await fetch('/db/rooms/TESTS/game.json')).json()`);
+  const VERSION = await b.js(`return (await import('/js/version.js')).VERSION`);
+  const open = '#dialog[open][data-kind=update]';
+  /** Bob takes a tile with this version of the site. */
+  const bob = (app) => b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(), s=JSON.parse(v.s); s.turn=1;
+    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:${app},s:JSON.stringify(E.drawTile(s,'pb'))})}); await new Promise(r=>setTimeout(r,400)); return r.ok`);
+  const site = (v) => b.js(`const real=window.real||=window.fetch; window.fetch=(u,o)=>/version\\.js\\?/.test(u)?Promise.resolve(new Response('export const VERSION = ${v};')):real(u,o);
+    document.dispatchEvent(new Event('visibilitychange')); await new Promise(r=>setTimeout(r,400))`);
+
+  await b.deal(0);
+  ok('says nothing when up to date', !await has(open));
+  await click('[data-do=draw]');
+  ok('moves carry the version', (await saved()).app === VERSION);
+  ok('a copy without a version is refused', !await bob('undefined'));
+  ok('so is an older one', !await bob(VERSION - 1));
+  ok('the same version is not', await bob(VERSION) && !await has(open));
+
+  // The site has a newer version, but nobody has played with it.
+  const ids = await b.ids();
+  await b.touch.drag(await b.at(ids.length - 1), await b.at(0, '.fresh-spot'));
+  await site(VERSION + 1);
+  ok('waits while tiles are being arranged', await has('[data-do=undo]') && !await has(open));
+  await click('[data-do=undo]');
+  ok('then asks', await has(open));
+  await b.shot('update');
+  await b.js(`document.querySelector('#dialog').click()`);
+  await b.cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await wait(200);
+  ok('cannot be brushed aside', await has(open));
+
+  // Updating, then somebody plays with a newer version still.
+  await b.js(`window.old=true`); await click('[data-do=update]');
+  for (let i = 0; i < 40 && await b.js(`return !!window.old||!document.querySelector('.rack .tile')`).catch(() => true); i++) await wait(150);
+  ok('the button reloads into the same game', !await b.js(`return !!window.old`) && (await b.ids()).length === ids.length && !await has(open));
+  await site(VERSION + 1);
+  ok('does not nag straight after updating', !await has(open));
+  await b.js(`sessionStorage.clear()`);
+  await b.touch.drag(await b.at(ids.length - 1), await b.at(0, '.fresh-spot'));
+  ok('a newer version can play', await bob(VERSION + 1));
+  await wait(400);
+  ok('and then everybody else is asked at once', await has(open));
+  const v = (await saved()).v;
+  await b.js(`document.querySelector('#dialog').close()`); await click('.actions .main');
+  ok('an old copy cannot move', (await saved()).v === v && await has(open));
+  await b.js(`window.old=true`); await click('[data-do=update]');
+  for (let i = 0; i < 40 && await b.js(`return !!window.old||!document.querySelector('#dialog[open]')`).catch(() => true); i++) await wait(150);
+  ok('says so if the new version has not arrived', /still on its way/.test(await text(open)), await text('#dialog'));
+  await b.shot('update-waiting');
+
+  // Database rules from before versions existed refuse the extra field.
+  await b.js(`location.hash=''`); await wait(400);
+  await b.js(`const real=window.real||=window.fetch; window.fetch=(u,o)=>o?.method==='PUT'&&/"app":/.test(o.body)?Promise.resolve(new Response('{}',{status:401})):real(u,o)`);
+  await click('[data-do=create]'); await wait(700);
+  ok('still starts games with the old rules', await b.js(`return location.hash.length===6`));
+  await b.js(`document.querySelector('[name=name]').value='Ann'`); await click('[data-submit=name] .btn'); await wait(700);
+  ok('and plays with them', await has('[data-do=start]') && (await b.js(`return (await fetch('/db/rooms/'+location.hash.slice(1)+'/game.json')).json()`)).v === 2);
+};
+
 // Longest first, so that they don't end up running alone at the end.
 export const suites = {
   'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, tidy, gestures,
   'review 390x664': review(390, 664), 'review 360x560': review(360, 560), 'review 740x360': review(740, 360),
-  'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite,
+  'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite, updates,
 };

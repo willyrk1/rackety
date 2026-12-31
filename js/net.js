@@ -3,6 +3,11 @@
 // The whole game is one JSON string with a version number. The database rules only accept
 // version + 1, so two people acting at once can never overwrite each other: the loser is
 // refused, re-reads the game, and its action is applied again (or refused by the rules engine).
+//
+// Each write also says which version of the site made it (`app`). The rules refuse one from an older version than
+// the game has already seen, so a copy that somebody left open can't undo what a newer one keeps track of.
+
+import { VERSION } from './version.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HEARTBEAT = 25_000;
@@ -28,12 +33,15 @@ async function request(path, method = 'GET', body, token) {
   }
 }
 
-const pack = (v, state) => JSON.stringify({ v, s: JSON.stringify(state) });
+// Rules from before versions existed refuse `app`. When a write is refused, every other try leaves it out (or puts it back).
+let bare = false;
+const pack = (v, state, plain) => JSON.stringify({ v, s: JSON.stringify(state), ...(!plain && { app: VERSION }) });
 
 export async function createRoom(state) {
   for (let i = 0; i < 4; i++) {
     const code = newCode();
-    if ((await request(`rooms/${code}/game`, 'PUT', pack(1, state))).ok) return code;
+    const plain = bare !== (i % 2 === 1);
+    if ((await request(`rooms/${code}/game`, 'PUT', pack(1, state, plain))).ok) { bare = plain; return code; }
   }
   throw new Error('The game server refused to start a game. Its rules may not be set up yet (README, step 1).');
 }
@@ -114,6 +122,7 @@ export class Room {
     this.onChange = onChange;
     this.v = 0;
     this.state = null;
+    this.app = 0; // the version of the site that last changed the game
     this.loaded = false; // have we heard from the server at all?
     this.connected = false;
     this.ended = false; // deactivated by the admin
@@ -202,6 +211,7 @@ export class Room {
     if (!game || game.v <= this.v) return;
     this.v = game.v;
     this.state = JSON.parse(game.s);
+    this.app = Number(game.app) || 0;
   }
 
   async refresh() {
@@ -214,16 +224,19 @@ export class Room {
   async commit(action) {
     const giveUp = Date.now() + 60_000;
     let base = -1;
-    let body;
+    let body, next, plain;
     let refused = 0;
     for (let wait = 500; ; wait = Math.min(wait * 2, 5000)) {
+      if (this.app > VERSION) throw new Error('There’s a newer version of the game. Update first, then try again.');
       if (base !== this.v) {
         base = this.v;
-        body = pack(base + 1, { ...action(this.state), nonce: Math.random().toString(36).slice(2, 8) });
+        next = { ...action(this.state), nonce: Math.random().toString(36).slice(2, 8) };
       }
+      plain = bare !== (refused % 2 === 1);
+      body = pack(base + 1, next, plain);
       try {
         const res = await request(`rooms/${this.code}/game`, 'PUT', body);
-        if (res.ok) { this.accept(JSON.parse(body)); this.onChange(); return; }
+        if (res.ok) { bare = plain; this.accept(JSON.parse(body)); this.onChange(); return; }
         // Refused: somebody else got in first, or an earlier try of ours did land after all.
         const now = await this.refresh();
         if (now && now.s === JSON.parse(body).s) return;

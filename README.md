@@ -64,6 +64,10 @@ That device adds the same settings to every new game it starts. **Never put the 
 
 When a round ends, **Review my moves** compares each of your turns with the best move: the one that puts down the most tiles. Tap either to watch it. It stays in the ☰ menu until the next round ends. If somebody had an older version of the game open, the round can't be reviewed, and the game says so.
 
+## Updates
+
+When there's a new version, anyone with an older copy open sees **Time to update** and one button to press. The game asks the site when it opens, when you come back to it and every 5 minutes, and waits while you're arranging tiles. As soon as somebody plays with the new version, the database refuses moves from older copies in that game.
+
 ## Good to know
 
 This is built for people who trust each other. Anyone with a game's link can join it, and a determined person could use browser developer tools to see other racks.
@@ -73,4 +77,4 @@ This is built for people who trust each other. Anyone with a game's link can joi
 `npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase, where the Admin password is `test`. `npm test` checks the rules.
 To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
 
-`js/engine.js` is the rules, `js/net.js` the syncing, `js/app.js` the screens, `js/motion.js` the animation, `js/pack.js` the order groups are shown in, `js/slack.js` the Slack messages, `js/history.js` the moves of a round, `js/solver.js` the best move for the review (`js/review-worker.js` runs it in the background). `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).
+`js/engine.js` is the rules, `js/net.js` the syncing, `js/version.js` and `js/update.js` the version check, `js/app.js` the screens, `js/motion.js` the animation, `js/pack.js` the order groups are shown in, `js/slack.js` the Slack messages, `js/history.js` the moves of a round, `js/solver.js` the best move for the review (`js/review-worker.js` runs it in the background). `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

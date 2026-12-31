@@ -4,6 +4,7 @@ import * as motion from './motion.js';
 import { pack } from './pack.js';
 import * as slack from './slack.js';
 import { finishedLog, turnsOf } from './history.js';
+import { newer, askSite, justTried, update } from './update.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -505,6 +506,7 @@ function render() {
   }
   // First in the title, so it still shows when the tab or taskbar button cuts it short.
   document.title = s && pid && !room.ended && isMyTurn() ? '(YOUR TURN) Rackety' : 'Rackety';
+  offerUpdate();
   if (room?.ended) { if (dialog.open) dialog.close(); } else if (s && player(pid)) { announce(s); if (dialog.open && dialog.dataset.kind === 'review') drawReview(); }
 }
 
@@ -591,7 +593,26 @@ function show(html, kind = '') {
   dialog.showModal();
   if (kind !== 'results') motion.openDialog(dialog);
 }
-dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+dialog.addEventListener('click', (e) => { if (e.target === dialog && !updating()) dialog.close(); });
+dialog.addEventListener('cancel', (e) => { if (updating()) e.preventDefault(); });
+
+// ---------- a newer version of the site ----------
+const updating = () => dialog.open && dialog.dataset.kind === 'update';
+
+/** Asks somebody with an old copy of the game to update. An unfinished turn is remembered, so nothing is lost. */
+function offerUpdate(now = false) {
+  if (!newer(room?.app) || updating() || room?.ended || busy || drag || replay) return;
+  // Once somebody has moved with the newer version, this one can't. Until then it can wait for a quiet moment.
+  const must = newer(room?.app) === room?.app;
+  const settled = !dialog.open && !draft?.history.length && document.activeElement?.tagName !== 'INPUT' && !justTried();
+  if (!must && !now && !settled) return;
+  show(`<h2>Time to update</h2><p>There’s a new version of Rackety. Tap the button to get it. It only takes a moment, and your game will be just as you left it.</p>
+    ${justTried() ? '<p class="note">The new version is still on its way. Wait a minute, then tap again.</p>' : ''}
+    <div class="stack"><button class="btn main" data-do="update">Update now</button></div>`, 'update');
+}
+const checkForUpdate = async () => { if (document.visibilityState === 'visible') { await askSite(); render(); } };
+document.addEventListener('visibilitychange', checkForUpdate);
+setInterval(checkForUpdate, 5 * 60_000);
 
 function confirmBox(title, text, yes, onYes) {
   show(`<h2>${title}</h2><p>${text}</p><div class="stack"><button class="btn main" id="yes">${yes}</button><button class="btn" data-do="close">Cancel</button></div>`);
@@ -814,7 +835,12 @@ const actions = {
     confirmBox(`Remove ${name}?`, state().phase === 'play' ? 'Their tiles go back in the pile and the round carries on.' : 'They can join again with the link.',
       `Remove ${name}`, () => act((s) => E.removePlayer(s, id)));
   },
-  start() { if (dialog.open) dialog.close(); act((s) => (s.phase === 'play' ? s : E.startRound(s))); },
+  start() {
+    if (dialog.open) dialog.close();
+    if (newer(room.app) && !justTried()) return offerUpdate(true); // so that the whole round is played on the new version
+    act((s) => (s.phase === 'play' ? s : E.startRound(s)));
+  },
+  update() { const b = $('[data-do=update]', dialog); b.disabled = true; b.textContent = 'Updating…'; update(); },
   put(target) { if (selected.size) moveTiles([...selected], target); },
   undo() { undo(false); },
   reset() { undo(true); },
@@ -1062,3 +1088,4 @@ addEventListener('pointerup', (e) => endDrag(e, false));
 addEventListener('pointercancel', (e) => endDrag(e, true));
 
 route();
+checkForUpdate();

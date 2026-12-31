@@ -1,5 +1,5 @@
 // Local stand-in for GitHub Pages + Firebase: serves the site and mimics the small part of the
-// Realtime Database API the game uses, including the version check from database.rules.json.
+// Realtime Database API the game uses, including the version checks from database.rules.json.
 // Usage: npm run dev      Data is in memory only. The Admin password is "test".
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -45,7 +45,9 @@ async function db(req, res, parts, isAdmin) {
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);
   if (kind === 'game') {
-    if (room?.closed || body.v !== (room?.game.v || 0) + 1 || typeof body.s !== 'string' || body.s.length >= 20000) {
+    const seen = room?.game.app;
+    if ((body.app !== undefined && typeof body.app !== 'number') || (seen !== undefined && !(body.app >= seen))
+      || room?.closed || body.v !== (room?.game.v || 0) + 1 || typeof body.s !== 'string' || body.s.length >= 20000) {
       return reply(401, { error: 'Permission denied' });
     }
     (rooms[code] ||= {}).game = body;
