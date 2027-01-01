@@ -412,7 +412,7 @@ const updates = async (b, ok) => {
   const ids = await b.ids();
   await b.touch.drag(await b.at(ids.length - 1), await b.at(0, '.fresh-spot'));
   await site(VERSION + 1);
-  ok('waits while tiles are being arranged', await has('[data-do=undo]') && !await has(open));
+  ok('waits while tiles are being arranged', await has('[data-do=undo]:enabled') && !await has(open));
   await click('[data-do=undo]');
   ok('then asks', await has(open));
   await b.shot('update');
@@ -463,7 +463,66 @@ const updates = async (b, ok) => {
 };
 
 // Longest first, so that they don't end up running alone at the end.
+/** Taking a tile can't be undone, so its button must never turn up where another one was just tapped. */
+const buttons = (w, h) => async (b, ok) => {
+  await b.start({ calm: true });
+  await b.size(w, h);
+  const tap = async (p) => { await b.touch.down(p); await b.touch.up(); };
+  const on = (what) => b.at(0, `.actions [data-do=${what}]`);
+  const has = (sel) => b.js(`return !!document.querySelector(${JSON.stringify(sel)})`);
+  const play = async () => { await b.touch.drag(await b.at(2), await b.at(0, '.fresh-spot')); await wait(100); };
+  const still = async () => { await wait(300); return await b.js(`return document.querySelector('.status').innerText.includes('Your turn')`) && (await b.ids()).length === 14; };
+  const fit = async (when) => {
+    const bad = await b.js(`return [...document.querySelectorAll('.actions .btn')].filter(e=>{const r=e.getBoundingClientRect(); return !(r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&e.scrollWidth<=e.clientWidth&&e.scrollHeight<=e.clientHeight)}).map(e=>e.textContent).join()`);
+    ok(`the buttons fit ${when}`, !bad, bad);
+    await b.shot(`buttons ${w} ${when}`);
+  };
+
+  await b.deal(0); await fit('before playing');
+  await play(); await fit('while playing');
+  let p = await on('reset');
+  await tap(p); await tap(p);
+  ok('Start over twice only starts over', await still());
+
+  await b.deal(0); await play(); await play();
+  p = await on('reset');
+  const q = await on('undo');
+  await tap(q); await tap(q); await tap(p); await tap(q);
+  ok('Start over after undoing everything does nothing', await still());
+
+  await b.deal(0); await play();
+  await tap(await b.at(0, '.table .tile'));
+  await fit('with a tile picked');
+  p = await on('reset');
+  await tap(p); await tap(p);
+  ok('the same with a tile picked', await still());
+
+  await b.deal(0);
+  await b.touch.drag(await b.at(1), await b.at(5)); // an order of their own, which Sort would forget
+  await play();
+  await tap(await b.at(0, '.table .tile'));
+  p = await b.at(0, '.actions [data-arg=rack]');
+  await tap(p); await tap(p);
+  ok('Back to rack twice only takes it back', await still() && await has('.actions [data-do=reset]:enabled') && await b.js(`return !!localStorage.getItem('rackety.rack')`));
+
+  // Bob plays a set of sevens, which can be replayed.
+  await b.deal(1, seedGroups([[3, 4, 5, 6]]) + 'for (const id of [19,32]) { for (const k of ["pa","pb"]) s.hands[k]=s.hands[k].filter(i=>i!==id); s.pool=s.pool.filter(i=>i!==id); s.hands.pb.push(id); } while (s.hands.pa.length<14) s.hands.pa.push(s.pool.pop());');
+  await b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json();
+    await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(E.playTiles(JSON.parse(v.s),'pb',[[3,4,5],[6,19,32]]))})})`);
+  await b.eventually(() => has('.replay'));
+  await b.clock.hold();
+  await tap(await b.at(0, '.replay')); await wait(100);
+  p = await on('stopReplay');
+  await tap(p); await tap(p);
+  ok('Stop replay twice only stops it', await still() && !await has('[data-do=stopReplay]'));
+  await b.clock.free();
+
+  if (await has('.actions [data-do=draw]')) await tap(await on('draw'));
+  ok('Take a tile still takes one', await b.eventually(async () => (await b.ids()).length === 15));
+};
+
 export const suites = {
+  'buttons 390x664': buttons(390, 664), 'buttons 360x560': buttons(360, 560), 'buttons 740x360': buttons(740, 360), 'buttons 1000x800': buttons(1000, 800),
   'rack 390x664': rack(390, 664), 'rack 360x560': rack(360, 560), 'rack 740x360': rack(740, 360), table, tidy, gestures,
   'review 390x664': review(390, 664), 'review 360x560': review(360, 560), 'review 740x360': review(740, 360),
   'replay 390x664': replay([[390, 664]]), 'replay 360x560': replay([[360, 560]]), 'replay 740x360': replay([[740, 360]]), 'replay moves': replay([], true), slack: slackSuite, updates,

@@ -9,7 +9,7 @@ import * as H from './history.js';
 import { VERSION } from './version.js';
 
 /** A browser can have kept some older files. Old rules with a new version number can spoil a game, so nobody plays like that. */
-const mixed = [3, E.RULES, H.RULES].some((v) => v !== VERSION);
+const mixed = [4, E.RULES, H.RULES].some((v) => v !== VERSION);
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -446,6 +446,7 @@ function gameScreen(s) {
   let hint = '';
   let warn = false;
   let actions = '';
+  let sort = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>`;
   if (d) {
     const changed = d.history.length > 0;
     if (changed && !check.ok) { hint = check.why; warn = true; }
@@ -453,10 +454,12 @@ function gameScreen(s) {
     else if (!s.opened[pid]) hint = `Your first play needs groups adding up to ${E.OPENING}. Can’t? Take a tile.`;
     else hint = s.pool.length ? 'Play tiles, or take one if you’re stuck.' : 'No tiles left to take. Play or pass.';
     if (selected.size && [...selected].some((i) => own.has(i) && !d.hand.includes(i)) && [...selected].every((i) => own.has(i))) {
-      actions += '<button class="btn" data-do="put" data-arg="rack">Back to rack</button>';
+      sort = '<button class="btn" data-do="put" data-arg="rack">Back to rack</button>';
     }
+    // Always there, each in its own place: taking a tile can't be undone, so its button must never appear where another was just tapped.
+    const off = changed ? '' : 'disabled';
+    actions += `<button class="btn" data-do="undo" ${off}>Undo</button><button class="btn" data-do="reset" ${off}>Start over</button>`;
     if (changed) {
-      actions += '<button class="btn" data-do="undo">Undo</button><button class="btn" data-do="reset">Start over</button>';
       actions += `<button class="btn main" data-do="done" ${!check.ok || busy ? 'disabled' : ''}>${busy ? 'Sending…' : 'Done'}</button>`;
     } else {
       actions += `<button class="btn main" data-do="draw" ${busy ? 'disabled' : ''}>${busy ? 'One moment…' : s.pool.length ? 'Take a tile' : 'Pass'}</button>`;
@@ -475,7 +478,7 @@ function gameScreen(s) {
   } else {
     hint = `${plural(s.pool.length, 'tile')} left to take`;
   }
-  if (!replay) actions = `<button class="btn" data-do="sort" aria-label="Sort my tiles by ${(sortBy === 'color') === !savedRack() ? 'number' : 'colour'}">Sort</button>${actions}`;
+  if (!replay) actions = sort + actions;
 
   const rack = rackOrder(hand).map((id) => tile(id, { live: !over && !replay, badge: (replay?.back ? replay.move.took : s.drew[pid]) === id ? '<span class="new">new</span>' : '' })).join('');
   return `<main class="game ${d ? 'myturn' : ''}">
@@ -484,7 +487,7 @@ function gameScreen(s) {
     <section class="table" aria-label="Table" ${d ? 'data-drop="new"' : ''}>${groups}${spot}${empty}</section>
     <section class="tray"><p class="hint ${warn ? 'warn' : ''}">${hint}</p>
       <div class="rack" aria-label="Your tiles" ${over ? '' : 'data-drop="rack"'}>${rack}</div>
-      <div class="actions">${actions}</div></section></main>`;
+      <div class="actions ${mine && !replay?.back ? 'places' : ''}">${actions}</div></section></main>`;
 }
 
 let lastHtml = '';
@@ -866,7 +869,11 @@ const actions = {
     act((s) => (s.phase === 'play' ? s : E.startRound(s)));
   },
   update() { const b = $('[data-do=update]', dialog); b.disabled = true; b.textContent = 'Updating…'; update(); },
-  put(target) { if (selected.size) moveTiles([...selected], target); },
+  put(target) {
+    if (!selected.size) return;
+    if (target === 'rack') putBack = performance.now();
+    moveTiles([...selected], target);
+  },
   undo() { undo(false); },
   reset() { undo(true); },
   done() { const table = currentDraft().table; act((s) => E.playTiles(s, pid, table)); },
@@ -877,6 +884,7 @@ const actions = {
       () => act((s) => { if (s.t !== t) throw new E.RuleError('They’ve already taken their turn.'); return E.drawTile(s, id, pid); }));
   },
   sort() {
+    if (performance.now() - putBack < 500) return; // a second tap on Back to rack, which was in the same place
     if (savedRack()) store.set('rack', null); // first tidy up, then switch on the next press
     else { sortBy = sortBy === 'color' ? 'number' : 'color'; store.set('sort', sortBy); }
     render();
@@ -938,6 +946,7 @@ document.addEventListener('submit', async (e) => {
 });
 
 // ---------- tapping and dragging tiles ----------
+let putBack = -Infinity; // when Back to rack was last pressed
 function toggle(id) {
   if (!isMyTurn()) return;
   if (!selected.delete(id)) selected.add(id);

@@ -20,6 +20,7 @@ Needs Node 22+ and Chrome or Edge (set `CHROME` to the program if it isn't found
 | `gestures` | The tile is drawn where it will land, letting go below the rack, tapping, an update arriving mid-touch, scrolling an overfull table (by its strip, and by holding a tile at its edge but not by carrying one across), mouse |
 | `replay …` | Replaying the last move: the old table, the tiles travelling, an unfinished turn put back, Stop, a move arriving meanwhile, a taken tile, the end of a round, reduced motion |
 | `review …` | Reviewing a finished round: what was missed, watching either move, a new round starting meanwhile, a round that wasn't written down |
+| `buttons …` | Taking a tile can't happen by tapping Undo, Start over or Stop replay once too often, and the buttons fit |
 | `slack` | Setting up Slack, who gets told and when, refusals. Slack is faked inside the page, so nothing is posted |
 | `updates` | Being asked to update: by the site, by a newer copy in the same game, not mid-turn, and playing on with the old database rules |
 

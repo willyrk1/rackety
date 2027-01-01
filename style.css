@@ -107,6 +107,11 @@ input.code::placeholder { letter-spacing: normal; font-weight: 400; text-transfo
 .actions .btn.main { flex: 1; }
 .actions .btn:not(.main) { padding: 6px 12px; font-size: 16px; }
 
+/* My turn: Sort, Undo, Start over, Done. The widths don't depend on what the buttons say, so none moves under a finger. */
+.actions.places { display: grid; grid-template-columns: 74px 64px 88px minmax(0, 1fr); }
+.actions.places .btn { padding: 4px 6px; line-height: 1.15; }
+.actions.places [data-do="stopReplay"] { grid-column: 1 / 4; } /* not where Take a tile comes back */
+
 #ghost { position: fixed; left: 0; top: 0; pointer-events: none; display: flex; gap: 2px; z-index: 50; will-change: transform; }
 #caret { position: fixed; width: 4px; border-radius: 2px; background: var(--gold); pointer-events: none; z-index: 49; }
 #ghost .tile { box-shadow: 0 10px 18px #0008; }
@@ -159,6 +164,8 @@ p.move { background: none; font-weight: 400; color: var(--muted); }
   .hint { grid-column: 1 / -1; font-size: 14px; min-height: 0; }
   .actions { flex-direction: column; gap: 5px; }
   .actions .btn { min-height: 40px !important; flex: none !important; }
+  .actions.places { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(40px, auto)); align-content: end; }
+  .actions.places [data-do="stopReplay"] { grid-column: 1 / -1; }
   .rack { max-height: 44dvh; min-height: 60px; }
   .chip small { display: none; } .chip { min-height: 34px; } .status { min-height: 26px; padding-bottom: 3px; }
 }
