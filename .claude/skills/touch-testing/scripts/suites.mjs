@@ -138,6 +138,7 @@ async function gestures(b, ok) {
   await touch.drag(strip, [strip[0], t.t + 10]); await wait(300);
   ok('swiping the strip scrolls', await top() > 20, `scrollTop ${await top()}`);
   await b.shot('overfull');
+  await b.settled('.table'); // the swipe's glide would undo this
   await b.js(`document.querySelector('.table').scrollTop = 0`);
   p = await b.at(0, '.table .tile');
   await touch.down(p); await touch.move(p, [p[0], p[1] + 40]);
@@ -145,8 +146,8 @@ async function gestures(b, ok) {
   const held = [p[0], p[1] + 40], edge = [p[0], t.b - 10], beyond = [p[0], t.b + 30];
   await touch.move(held, beyond); await wait(500);
   ok('carrying a tile over the bottom edge does not scroll', await top() === 0, `scrollTop ${await top()}`);
-  await touch.move(beyond, edge); await wait(800);
-  ok('holding a tile at the bottom edge scrolls', await top() > 20, `scrollTop ${await top()}`);
+  await touch.move(beyond, edge);
+  ok('holding a tile at the bottom edge scrolls', await b.eventually(async () => await top() > 20), `scrollTop ${await top()}`);
   await touch.up();
 
   await b.useTouch(false);
@@ -164,9 +165,8 @@ const moving = (b, n, which = '') => b.js(`let most=0; for (const end=Date.now()
 const replay = (sizes, moves) => async (b, ok) => {
   await b.start();
   const tap = async (sel) => { await b.touch.down(await b.at(0, sel)); await b.touch.up(); };
-  const move = (code) => b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(), s=JSON.parse(v.s);
-    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(${code})})}); if(!r.ok) throw Error('refused'); await new Promise(r=>setTimeout(r,1300))`);
-  const flying = () => b.js(`return document.querySelectorAll('#flights .tile').length`);
+  const move = async (code) => { await b.js(`const E=await import('/js/engine.js'), url='/db/rooms/TESTS/game.json', v=await (await fetch(url)).json(), s=JSON.parse(v.s);
+    const r=await fetch(url,{method:'PUT',body:JSON.stringify({v:v.v+1,app:v.app,s:JSON.stringify(${code})})}); if(!r.ok) throw Error('refused')`); await wait(1300); }; // not a wait in the page, which clock.hold() would hold
   const status = () => b.js(`return document.querySelector('.status').innerText.replace(/\\s+/g,' ')`);
   const onRack = () => b.js(`return [...document.querySelectorAll('.rack .tile')].map(e=>e.dataset.tile).join()`); // tiles have no data-id while they can't be moved
   const fits = () => b.js(`return document.documentElement.scrollWidth <= innerWidth`);
@@ -196,46 +196,57 @@ const replay = (sizes, moves) => async (b, ok) => {
     ok(at + 'starts from the old table', first >= 0, seen.join(' '));
     ok(at + 'then the tiles travel', first >= 0 && seen.indexOf('3,3:2') > first, seen.join(' '));
     await b.shot(`replay-moving-${w}`);
-    await wait(3200);
-    ok(at + 'the unfinished turn comes back', await b.groups() === draft && (await b.ids()).join() === rack && await has('.replay'), await b.groups());
+    ok(at + 'the unfinished turn comes back', await b.eventually(async () => await has('.replay') && await b.groups() === draft && (await b.ids()).join() === rack), `${await b.groups()}, ${await status()}, rack ${(await b.ids()).join() === rack ? 'the same' : 'different'}`);
   }
 
   if (!moves) return;
 
   await b.size(390, 664);
   await b.deal(1, seed); await move(bobPlays);
+  await b.clock.hold();
   await tap('.replay'); await wait(300); await tap('[data-do="stopReplay"]'); await wait(400);
   ok('Stop ends it at once', await b.groups() === '3,3' && !await has('[data-do="stopReplay"]'));
 
+  await b.clock.free();
+
   await b.deal(0, seed);
   await move(`E.drawTile(s,'pa')`);
-  await tap('.replay'); await wait(300);
-  ok('my own taken tile flies to my rack', await flying() === 1);
+  let most = await b.watch(['#flights .tile']);
+  await tap('.replay');
+  ok('my own taken tile flies to my rack', await b.eventually(async () => (await most())[0] === 1));
   await wait(900);
   await move(bobPlays);
   await move(`E.drawTile(s,'pa')`);
   await move(`E.drawTile(s,'pb')`);
-  await tap('.replay'); await wait(200);
-  ok('somebody else’s taken tile stays face down', await has('.tile.blank') && await flying() === 0);
+  await wait(1000); // let its own flight finish first
+  most = await b.watch(['.tile.blank', '#flights .tile']);
+  await tap('.replay');
+  ok('somebody else’s taken tile stays face down', await b.eventually(async () => (await most())[0] === 1) && (await most())[1] === 0, String(await most()));
 
   await b.deal(1, seed); await move(bobPlays);
+  await b.clock.hold();
   await tap('.replay'); await wait(300); await move(`E.drawTile(s,'pa')`);
   ok('a move arriving ends the replay', !await has('[data-do="stopReplay"]') && await b.groups() === '3,3' && (await b.ids()).length === 15, await status());
+  await b.clock.free();
 
   await b.deal(0, seed + 's.hands.pa=[7,8];');
   await move(`E.playTiles(s,'pa',[[3,4,5,6,7,8]])`);
   await b.js(`document.querySelector('#dialog').close()`); await wait(300);
   await b.shot('replay-over');
+  await b.clock.hold();
   await tap('.replay'); await wait(500);
   ok('my winning tiles start on my rack', await onRack() === '7,8' && await b.groups() === '4', `rack ${await onRack()}, groups ${await b.groups()}, ${await status()}`);
-  await wait(3800);
-  ok('and end on the table, with the scores still closed', (await b.ids()).length === 0 && await b.groups() === '6' && !await has('#dialog[open]'));
+  await b.clock.free();
+  ok('and end on the table, with the scores still closed', await b.eventually(async () => !await has('[data-do="stopReplay"]')) && (await b.ids()).length === 0 && await b.groups() === '6' && !await has('#dialog[open]'));
 
   await b.cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await b.deal(1, seed); await move(bobPlays);
+  await b.clock.hold();
   await tap('.replay'); await wait(500);
-  const first = await b.groups(); await wait(800);
-  ok('reduced motion shows before and after without movement', first === '4' && await b.groups() === '3,3' && await flying() === 0);
+  const first = await b.groups();
+  const [then, flew] = await b.clock.step(`return [[...document.querySelectorAll('.group')].map(g=>g.querySelectorAll('.tile').length).join(), document.querySelectorAll('#flights .tile').length]`);
+  ok('reduced motion shows before and after without movement', first === '4' && then === '3,3' && flew === 0, `${first}, then ${then}, ${flew} flying`);
+  await b.clock.free();
 };
 
 /** Slack is replaced inside the page, so nothing is ever posted for real. */
@@ -295,10 +306,13 @@ const review = (w, h) => async (b, ok) => {
   const has = (sel) => b.js(`return !!document.querySelector(${JSON.stringify(sel)})`);
   const text = (sel) => b.js(`return (document.querySelector(${JSON.stringify(sel)})?.innerText||'').replace(/\\s+/g,' ')`);
   const tap = async (sel) => {
+    if (!await b.eventually(() => has(sel))) throw Error(`${sel} never appeared`);
     await b.js(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({block:'center'})`);
     await b.touch.down(await b.at(0, sel)); await b.touch.up(); await wait(300);
   };
   const onRack = () => b.js(`return [...document.querySelectorAll('.rack .tile')].map(e=>+e.dataset.tile).sort((a,b)=>a-b).join()`);
+  /** Goes on to the second half of a replay. Says how many of these tiles are flying, the groups on the table and the rack. */
+  const land = (which) => b.clock.step(`return [document.querySelectorAll('#flights .tile${which}').length, [...document.querySelectorAll('.group')].map(g=>g.querySelectorAll('.tile').length).join(), [...document.querySelectorAll('.rack .tile')].map(e=>+e.dataset.tile).sort((a,b)=>a-b).join()]`);
   const open = '#dialog[open][data-kind=review]';
   // Red 10-11-12, blue 1-2-3, green 5 and 7; the first tile taken is green 6.
   await b.deal(0, `s.hands.pa=[9,10,11,13,14,15,30,32]; s.hands.pb=[39,41]; s.pool=[1,3,5,60,31]; s.log=(await import('/js/history.js')).startLog(s);`);
@@ -313,35 +327,39 @@ const review = (w, h) => async (b, ok) => {
   const fits = () => b.js(`return [...document.querySelectorAll('.actions .btn')].every(e=>{const r=e.getBoundingClientRect(); return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&e.scrollWidth<=e.clientWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})`);
   ok('offered on the table too', await has('.actions [data-do=review]') && await fits());
   await b.shot(`review-table-${w}`);
-  await tap('.actions [data-do=review]'); await wait(700);
+  await tap('.actions [data-do=review]');
+  await b.eventually(async () => (await text('.review')).includes('best move on'));
   const all = await text('.review');
   ok('counts what was missed', all.includes('best move on 1 of 3 turns') && all.includes('12 more tiles in all'), all);
   ok('says what each turn missed', /Turn 1 6 more tiles possible .*Turn 2 6 more tiles possible .*Turn 3 ✓ Best move/.test(all) && !await has('[data-arg="2:best"]'), all);
   ok('nothing sticks out sideways', await b.js(`const d=document.querySelector('#dialog'); return d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().right<=innerWidth`));
   await b.shot(`review-${w}`);
 
+  await b.clock.hold(); // each replay waits for us, so a busy computer can't make us look too late
   await tap('[data-arg="1:best"]');
   const scroll = await b.js(`return document.querySelector('#dialog').open`);
   ok('a tapped move shows on the table', !scroll && await b.groups() === '' && await onRack() === '9,10,11,13,14,15,30,31,32' && /Turn 2: the best move plays 9/.test(await text('.status')), `${await b.groups()} | ${await onRack()} | ${await text('.status')}`);
-  let n = await moving(b, 9, '.recent');
-  ok('its tiles travel from the rack', n === 9 && await b.groups() === '3,3,3' && await onRack() === '', `${n} flying`);
+  let now = await land('.recent');
+  ok('its tiles travel from the rack', now.join('|') === '9|3,3,3|', now.join('|'));
   await b.shot(`review-moving-${w}`);
-  await wait(3000);
-  ok('then the review is back', await has(open));
+  await b.clock.free();
+  ok('then the review is back', await b.eventually(() => has(open)));
 
-  await tap('[data-arg="1:mine"]'); n = await moving(b, 3, '.recent');
-  ok('my own move is shown the same way', n >= 3 && await b.groups() === '3' && await onRack() === '13,14,15,30,31,32', `${n} flying`);
+  await b.clock.hold();
+  await tap('[data-arg="1:mine"]'); now = await land('.recent');
+  ok('my own move is shown the same way', now[0] >= 3 && now[1] === '3' && now[2] === '13,14,15,30,31,32', now.join('|'));
   await tap('[data-do=stopReplay]');
   ok('and can be cut short', await has(open));
   await tap('[data-arg="0:mine"]');
-  const before = await onRack(); n = await moving(b, 1, '[data-tile="31"]');
-  ok('taking a tile is shown too', before === '9,10,11,13,14,15,30,32' && n >= 1 && await onRack() === '9,10,11,13,14,15,30,31,32', before);
+  const before = await onRack(); now = await land('[data-tile="31"]');
+  ok('taking a tile is shown too', before === '9,10,11,13,14,15,30,32' && now[0] >= 1 && now[2] === '9,10,11,13,14,15,30,31,32', `${before}, then ${now.join('|')}`);
   await tap('[data-do=stopReplay]');
 
   await tap('[data-arg="1:best"]');
   await state(`s=E.startRound(s,()=>0.42); s.turn=0`);
   ok('a new round does not interrupt it', await has('[data-do=stopReplay]'));
   await tap('[data-do=stopReplay]');
+  await b.clock.free();
   ok('but the review says so', await has(open) && /it’s your turn/.test(await text('.review')), await text('.review'));
   await tap('.review .foot .btn');
   ok('back to the new round', !await has('#dialog[open]') && (await b.ids()).length === 14);

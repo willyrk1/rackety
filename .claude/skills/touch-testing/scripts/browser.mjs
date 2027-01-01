@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const SLOW = Number(process.env.SLOW) || 0; // pretends the computer is busy: each look at the page comes up to this many ms late
 
 function findChrome() {
   const { CHROME, ProgramFiles, LOCALAPPDATA } = process.env;
@@ -27,7 +28,8 @@ const freePort = () => new Promise((resolve) => {
   const s = net.createServer().listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-async function until(what, fn, ms = 15000) {
+// Generous, because a busy computer can take this long and it costs nothing when things work.
+async function until(what, fn, ms = 45000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(30)) {
     const v = await fn();
     if (v) return v;
@@ -70,6 +72,7 @@ function helpers(ws, port, shots) {
   };
   /** Run code in the page. It is a function body, so `return` what you want back. */
   const js = async (code) => {
+    if (SLOW) await wait(Math.random() * SLOW);
     const r = await cmd('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
@@ -112,14 +115,41 @@ function helpers(ws, port, shots) {
     await until('the new round', () => js(`return !!document.querySelector('.chip small')?.textContent.endsWith(' ${round} pts')`));
   };
 
+  /** True as soon as this is, false if it still isn't after some seconds. For things that are on their way; what comes and goes needs clock or watch. */
+  const eventually = (fn) => until('', fn, 30000).then(() => true, () => false);
+
+  /** Holds the page's timers of 1 to 5 seconds, so that a replay stays where it is however late we look at it. */
+  const clock = {
+    hold: () => js(`if(!window.clock){ const set=setTimeout.bind(window), clear=clearTimeout.bind(window), held=new Map(); let n=1e9;
+      window.clock={on:false, take(){ const all=[...held.values()]; held.clear(); return all; }, set};
+      window.setTimeout=(f,ms,...a)=>{ if(!window.clock.on||!(ms>=1000&&ms<=5000)) return set(f,ms,...a); held.set(++n,{f,ms,a}); return n; };
+      window.clearTimeout=(id)=>{ if(!held.delete(id)) clear(id); }; }
+      window.clock.on=true`),
+    /** Lets what is held happen now, and runs `look` in the page before anything can have moved on. */
+    step: (look) => js(`for(const {f,a} of window.clock.take()) f(...a); ${look}`),
+    /** Back to real time. */
+    free: () => js(`window.clock.on=false; for(const {f,ms,a} of window.clock.take()) window.clock.set(f,ms,...a)`),
+  };
+  /** Has the page count these from now on. The function returned says the most there were of each at once. */
+  const watch = async (sels) => {
+    await js(`const sels=${JSON.stringify(sels)}, most=window.most=sels.map(()=>0); window.counter?.disconnect();
+      (window.counter=new MutationObserver(()=>sels.forEach((s,i)=>{most[i]=Math.max(most[i],document.querySelectorAll(s).length)}))).observe(document.body,{childList:true,subtree:true})`);
+    return () => js('return window.most');
+  };
+  /** Waits for a scrolled element to stop gliding. */
+  const settled = (sel) => js(`const e=document.querySelector(${JSON.stringify(sel)}); let was, same=0;
+    for (const end=Date.now()+5000; same<15 && Date.now()<end; await new Promise(requestAnimationFrame)) { same=e.scrollTop===was?same+1:0; was=e.scrollTop; }`);
+
   const start = async ({ calm = false } = {}) => {
     await size(390, 664);
     await useTouch(true);
     if (calm) await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    let asked = 0;
     await until('the start page', async () => {
-      await cmd('Page.navigate', { url: `http://localhost:${port}/` }); await wait(300);
-      return js(`return !!document.querySelector('.logo')`);
+      // Again only if the server wasn't up yet: asking while the page is loading would start it over.
+      if (Date.now() - asked > 8000) { asked = Date.now(); if ((await cmd('Page.navigate', { url: `http://localhost:${port}/` })).errorText) asked = 0; }
+      return js(`return !!document.querySelector('.logo')`).catch(() => false); // it can be between pages
     });
   };
-  return { cmd, js, shot, size, useTouch, touch, mouseDrag, box, at, ids, rack, groups, deal, start };
+  return { cmd, js, shot, size, useTouch, touch, mouseDrag, box, at, ids, rack, groups, deal, start, eventually, clock, watch, settled };
 }

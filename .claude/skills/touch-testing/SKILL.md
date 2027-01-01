@@ -30,6 +30,8 @@ The rack suites ask for reduced motion to save time. The others run with animati
 - **Don't test touch with `dispatchEvent(new PointerEvent(...))`** or with the browser pane's clicks, which arrive as mouse. Made-up events skip the browser's own scrolling, cancelling and touch capture. They passed while real phones were failing. These scripts use `Input.dispatchTouchEvent`, which goes through all of that.
 - **Test where the tile looks, not only where the finger is.** The first phone bug was a tile drawn above the finger but dropped underneath it. A test that aims with the finger can't see that.
 - **Test full racks and short screens.** Problems showed up only once the tiles overflowed their space.
+- **Don't look at the page after a fixed wait to catch something that comes and goes.** On a busy computer the look comes too late, and the check fails now and then. `clock.hold()` keeps a replay where it is until `clock.step()` or `clock.free()` (it holds every page timer of 1 to 5 seconds, so a check's own pauses go outside the page), `watch()` has the page do the counting, and `eventually()` waits for what is on its way. After a swipe, `settled()` waits out the glide.
+- **Try a new check with `SLOW=2000` too.** It makes every look at the page up to that many milliseconds late (Bash: `SLOW=2000 node …/check.mjs review`). A check that fails only then will fail on a busy day.
 - **This is Chrome, not a phone.** It can't prove Safari or a real finger. Say so when reporting, and ask the user to try it.
 
 ## Adding a check
