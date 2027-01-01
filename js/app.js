@@ -9,7 +9,7 @@ import * as H from './history.js';
 import { VERSION } from './version.js';
 
 /** A browser can have kept some older files. Old rules with a new version number can spoil a game, so nobody plays like that. */
-const mixed = [2, E.RULES, H.RULES].some((v) => v !== VERSION);
+const mixed = [3, E.RULES, H.RULES].some((v) => v !== VERSION);
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -39,7 +39,7 @@ let seats = new Map(); // where each tile's group was last shown on the table, b
 let draft = null; // this turn's unfinished arrangement: { turn, table, hand, history }
 let selected = new Set();
 let drag = null;
-let replay = null; // a move being shown again: { key, after, scroll, timer, move, back }. `back` is set when it came from the review
+let replay = null; // a move being shown again: { key, after, scroll, timer, move, back }. `back` is { i, which } when it came from the review
 let review = null; // this player's turns in a finished round next to the best ones: { log, turns, worker, scroll }
 let busy = false;
 let seenTurn = null;
@@ -379,16 +379,21 @@ function startReplay() {
   });
 }
 
-/** `move` is { text, placed, tables, hands }, the last two as [before, after]. */
+/**
+ * `move` is { text, placed, tables, hands }, the last two as [before, after]. One from the review is slower, and
+ * stays on the table until the player has seen enough.
+ */
 function runReplay(move, back = null) {
-  const mine = (replay = { key: replayKey(), after: false, scroll: $('.table').scrollTop, move, back });
+  const scroll = replay ? replay.scroll : $('.table').scrollTop; // going from one to another
+  endReplay();
+  const mine = (replay = { key: replayKey(), after: false, scroll, move, back });
   render();
   mine.timer = setTimeout(() => {
     if (replay !== mine) return;
     mine.after = true;
     render();
-    if (replay === mine) mine.timer = setTimeout(stopReplay, motion.remaining() + 1200);
-  }, 1000);
+    if (replay === mine && !back) mine.timer = setTimeout(stopReplay, motion.remaining() + 1200);
+  }, back ? 1500 : 1000);
 }
 
 function stopReplay() {
@@ -457,7 +462,12 @@ function gameScreen(s) {
       actions += `<button class="btn main" data-do="draw" ${busy ? 'disabled' : ''}>${busy ? 'One moment…' : s.pool.length ? 'Take a tile' : 'Pass'}</button>`;
     }
   } else if (replay) {
-    actions = '<button class="btn main" data-do="stopReplay">' + (replay.back ? 'Back to the review' : 'Stop replay') + '</button>';
+    actions = `<button class="btn main" data-do="stopReplay" ${replay.back ? 'aria-label="Back to the review">Back' : '>Stop replay'}</button>`;
+    if (replay.back) {
+      const { i, which } = replay.back, other = which === 'best' ? 'mine' : 'best';
+      const again = `<button class="btn" data-do="watch" data-arg="${i}:${which}">Watch again</button>`;
+      actions = again + (canWatch(review?.turns[i], other) ? `<button class="btn" data-do="watch" data-arg="${i}:${other}">${other === 'best' ? 'Best move' : 'My move'}</button>` : '') + actions;
+    }
   } else if (over) {
     actions = `<button class="btn main" data-do="start" ${busy || s.players.length < 2 ? 'disabled' : ''}>${canReview(s) ? 'Play again' : 'Play another round'}</button>`;
     if (canReview(s)) actions = `<button class="btn" data-do="review">Review my moves</button>${actions}`;
@@ -507,7 +517,7 @@ function render() {
     if (now) now.parentElement.scrollLeft = now.offsetLeft - 8; // keep whoever's turn it is in view
     if ($('.table')) { $('.table').scrollTop = scroll[0] || 0; $('.rack').scrollTop = scroll[1] || 0; }
     if (replay?.after) $('.table .tile.recent')?.scrollIntoView({ block: 'nearest' });
-    motion.play(places, room, pid, !!replay?.after);
+    motion.play(places, room, pid, replay && { slow: replay.after, review: !!replay.back });
   }
   // First in the title, so it still shows when the tab or taskbar button cuts it short.
   document.title = s && pid && !room.ended && isMyTurn() ? '(YOUR TURN) Rackety' : 'Rackety';
@@ -659,6 +669,7 @@ function endReview() {
 function openReview() {
   const log = reviewLog(state());
   if (!log) return;
+  if (replay) { endReplay(); render(); } // it may be from the round before this one
   if (JSON.stringify(review?.log) !== JSON.stringify(log) || review.pid !== pid) {
     endReview();
     const mine = (review = { log, pid, turns: turnsOf(log, pid), scroll: 0 });
@@ -708,8 +719,7 @@ function drawReview() {
     const verdict = t.best === undefined ? 'Working it out…' : t.best ? `${plural(missed(t), 'more tile')} possible`
       : t.played.length ? '✓ Best move' : t.opened ? '✓ Nothing to play' : `✓ No ${E.OPENING} points yet`;
     const did = t.type === 's' ? 'You were skipped' : t.played.length ? `You played ${t.played.length}` : t.took === null ? 'You passed' : 'You took a tile';
-    // Passing changes nothing, so there is nothing to watch.
-    const yours = t.played.length || t.took !== null ? side(i, 'mine', did, t.played.length ? t.played : [t.took]) : `<p class="move">${did}</p>`;
+    const yours = canWatch(t, 'mine') ? side(i, 'mine', did, t.played.length ? t.played : [t.took]) : `<p class="move">${did}</p>`;
     return `<li class="${t.best ? 'missed' : ''}"><h3>Turn ${i + 1}<small>${verdict}</small></h3>${yours}${t.best ? side(i, 'best', `Best: play ${t.best.played.length}`, t.best.played) : ''}</li>`;
   };
   const summary = done.length < turns.length ? `Checking turn ${done.length + 1} of ${turns.length}…`
@@ -729,19 +739,21 @@ function drawReview() {
   if (on) $(`[data-arg="${on}"]`, dialog)?.focus({ preventScroll: true });
 }
 
+/** Passing changes nothing, so there is nothing to watch. */
+const canWatch = (t, which) => !!t && (which === 'best' ? !!t.best : t.played.length > 0 || t.took !== null);
+
 function watch(arg) {
   const [i, which] = arg.split(':');
   const t = review.turns[i], best = which === 'best';
-  if (busy || drag || replay || !$('.table')) return;
-  review.scroll = dialog.scrollTop;
-  dialog.close();
+  if (busy || drag || (replay && !replay.back) || !$('.table')) return;
+  if (dialog.open) { review.scroll = dialog.scrollTop; dialog.close(); }
   const placed = best ? t.best.played : t.played;
   runReplay({
     text: `Turn ${+i + 1}: ${best ? `the best move plays ${plural(placed.length, 'tile')}` : placed.length ? `you played ${plural(placed.length, 'tile')}` : `you ${t.type === 's' ? 'were skipped' : 'took a tile'}`}`,
     placed, took: best ? null : t.took,
     tables: [t.table, best ? t.best.table : t.tableAfter],
     hands: [t.hand, best ? t.hand.filter((id) => !placed.includes(id)) : t.handAfter],
-  }, true);
+  }, { i, which });
 }
 
 const HELP = `<h2>How to play</h2><p>Be the first to get rid of all your tiles.</p><ul>

@@ -11,6 +11,7 @@ const still = () => calm.matches || document.hidden;
 const MOVE = { duration: 240, easing: 'cubic-bezier(.2, .8, .3, 1)' };
 const TRAVEL = { duration: 480, easing: 'cubic-bezier(.3, .7, .2, 1)' };
 const REPLAY = { duration: 900, easing: 'ease-in-out' };
+const REVIEW = { duration: 1600, easing: 'ease-in-out' };
 const DEAL_GAP = 45;
 
 let flights = []; // { id, el, copy, anim, wait, how }
@@ -118,8 +119,9 @@ export function replayDraw(who, id) {
   else if (chip) flyBlank(chip, middle);
 }
 
-/** Call just after a redraw, with what snapshot() returned. `slow` is for replaying a move. */
-export function play(from, room, pid, slow = false) {
+/** Call just after a redraw, with what snapshot() returned. `replay` is { slow, review } while a move is shown again. */
+export function play(from, room, pid, replay = null) {
+  const slow = replay?.slow && (replay.review ? REVIEW : REPLAY);
   const s = room?.state;
   const was = before?.code === room?.code ? before : null;
   before = s ? { code: room.code, round: s.round, t: s.t, pool: s.pool.length } : null;
@@ -134,7 +136,7 @@ export function play(from, room, pid, slow = false) {
   const table = $('.table');
   if (!s || !table || !was) return; // arriving at a game: just show it
 
-  const dealt = s.round > was.round;
+  const dealt = s.round > was.round && !replay?.review; // a review still shows the old round
   const turned = s.t !== was.t;
   const tiles = [...document.querySelectorAll('#app .tile[data-tile]')];
   const middle = { ...spotOf(table), w: 34, fade: true };
@@ -142,10 +144,10 @@ export function play(from, room, pid, slow = false) {
   for (const el of tiles) {
     const id = +el.dataset.tile;
     if (dealt) { fly(el, id, { ...middle, wait: n++ * DEAL_GAP }, TRAVEL); continue; }
-    if (from.has(id)) { const f = from.get(id); if (f) fly(el, id, f, f.how || (slow ? REPLAY : MOVE)); continue; }
+    if (from.has(id)) { const f = from.get(id); if (f) fly(el, id, f, f.how || slow || MOVE); continue; }
     if (el.closest('.rack')) { fly(el, id, middle, TRAVEL); continue; }
     const chip = s.last?.type === 'play' && s.at[id] >= s.t - 1 && chipOf(s.last.pid);
-    if (chip) fly(el, id, { ...spotOf(chip), w: 20, fade: true, wait: slow ? 500 + n++ * 150 : n++ * 70 }, slow ? REPLAY : TRAVEL);
+    if (chip) fly(el, id, { ...spotOf(chip), w: 20, fade: true, wait: slow ? 500 + n++ * 150 : n++ * 70 }, slow || TRAVEL);
     else fly(el, id, { ...spotOf(el), w: el.offsetWidth * 0.6, fade: true });
   }
   if (!dealt && turned && s.pool.length < was.pool && s.last?.pid !== pid && ['draw', 'skip'].includes(s.last?.type)) {

@@ -343,13 +343,21 @@ const review = (w, h) => async (b, ok) => {
   ok('its tiles travel from the rack', now.join('|') === '9|3,3,3|', now.join('|'));
   await b.shot(`review-moving-${w}`);
   await b.clock.free();
-  ok('then the review is back', await b.eventually(() => has(open)));
+  await wait(5000);
+  ok('the result stays until I leave it', !await has('#dialog[open]') && await b.groups() === '3,3,3' && await fits(), await b.groups());
+  await b.shot(`review-stays-${w}`);
 
   await b.clock.hold();
-  await tap('[data-arg="1:mine"]'); now = await land('.recent');
-  ok('my own move is shown the same way', now[0] >= 3 && now[1] === '3' && now[2] === '13,14,15,30,31,32', now.join('|'));
+  await tap('.actions [data-arg="1:best"]');
+  const again = await b.groups(); now = await land('.recent');
+  ok('it can be watched again', again === '' && now.join('|') === '9|3,3,3|', `${again}, then ${now.join('|')}`);
+  await tap('.actions [data-arg="1:mine"]'); now = await land('.recent');
+  ok('switching shows my own move the same way', now[0] >= 3 && now[1] === '3' && now[2] === '13,14,15,30,31,32', now.join('|'));
   await tap('[data-do=stopReplay]');
-  ok('and can be cut short', await has(open));
+  ok('Back goes to the review', await has(open));
+  await tap('[data-arg="2:mine"]');
+  ok('no other move to switch to when mine was the best', !await has('.actions [data-arg="2:best"]') && await has('.actions [data-arg="2:mine"]'));
+  await tap('[data-do=stopReplay]');
   await tap('[data-arg="0:mine"]');
   const before = await onRack(); now = await land('[data-tile="31"]');
   ok('taking a tile is shown too', before === '9,10,11,13,14,15,30,32' && now[0] >= 1 && now[2] === '9,10,11,13,14,15,30,31,32', `${before}, then ${now.join('|')}`);
@@ -357,7 +365,7 @@ const review = (w, h) => async (b, ok) => {
 
   await tap('[data-arg="1:best"]');
   await state(`s=E.startRound(s,()=>0.42); s.turn=0`);
-  ok('a new round does not interrupt it', await has('[data-do=stopReplay]'));
+  ok('a new round does not interrupt it', await has('[data-do=stopReplay]') && await b.groups() === '', await b.groups());
   await tap('[data-do=stopReplay]');
   await b.clock.free();
   ok('but the review says so', await has(open) && /it’s your turn/.test(await text('.review')), await text('.review'));

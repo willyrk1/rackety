@@ -10,7 +10,7 @@ const read = (text) => (text.match(/../g) || []).map((t) => parseInt(t, 36));
 const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 /** Always the same as VERSION in version.js; see RULES in engine.js. */
-export const RULES = 2;
+export const RULES = 3;
 
 export function startLog(s) {
   const ids = s.players.map((p) => p.id);
