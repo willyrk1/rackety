@@ -1,6 +1,9 @@
+// Rackety and Cribbage each have a copy of this file. Keep them the same: `npm run shared`.
 // Turn notifications through a Slack "incoming webhook": an address that posts to one channel.
 // The browser of whoever just moved sends the message. The settings travel with the game as
 // `state.slack = { url, who: { name: memberId } }`, never in this repository, which is public.
+
+import { NAME } from './game.js';
 
 const key = (name) => name.trim().toLowerCase();
 const plain = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -21,8 +24,8 @@ export function withMembers(slack, url, members) {
 }
 
 const mention = (slack, name) => { const id = memberOf(slack, name); return id ? `<@${id}>` : `*${plain(name)}*`; };
-export const turnText = (slack, name, news, link) => `${mention(slack, name)}, it’s your turn in Rackety!${news ? ` ${plain(news)}.` : ''} <${link}|Open the game>`;
-export const testText = (slack, names) => `Rackety will post here when it’s somebody’s turn. Playing: ${names.map((n) => mention(slack, n)).join(', ')}`;
+export const turnText = (slack, name, news, link) => `${mention(slack, name)}, it’s your turn in ${NAME}!${news ? ` ${plain(news)}.` : ''} <${link}|Open the game>`;
+export const testText = (slack, names) => `${NAME} will post here when it’s somebody’s turn. Playing: ${names.map((n) => mention(slack, n)).join(', ')}`;
 
 /** Resolves to true once Slack has taken the message. */
 export async function post(url, text) {

@@ -77,4 +77,6 @@ This is built for people who trust each other. Anyone with a game's link can joi
 `npm run dev` serves the game at <http://localhost:5178> with an in-memory stand-in for Firebase, where the Admin password is `test`. `npm test` checks the rules.
 To play as two people on one computer, open `localhost:5178` and `127.0.0.1:5178`.
 
+Some files are the same as in [Cribbage](https://github.com/willyrk1/cribbage). `npm run shared` compares them if both projects' folders are next to each other, and `js/game.js` holds what differs.
+
 `js/engine.js` is the rules, `js/net.js` the syncing, `js/version.js` and `js/update.js` the version check, `js/app.js` the screens, `js/motion.js` the animation, `js/pack.js` the order groups are shown in, `js/slack.js` the Slack messages, `js/history.js` the moves of a round, `js/solver.js` the best move for the review (`js/review-worker.js` runs it in the background). `js/qrcode.js` is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).

@@ -11,6 +11,14 @@ The README covers setup, house rules and what each file does.
 - After changing dragging, scrolling, tile sizes or animation, use the `touch-testing` skill. It checks with real touch input at phone sizes in about a minute.
 - If a live test is unavoidable, tell the user first, then ask them to deactivate the game on the Admin page afterwards. Games are never deleted automatically. One with only "Test A" and "Test B" in it is a leftover from an earlier session.
 
+## Files shared with Cribbage
+
+Cribbage (`C:\Code\cribbage`, <https://github.com/willyrk1/cribbage>) is a sister game that keeps its games in the same database. Some files are the same in both games: `js/net.js`, `js/slack.js`, `js/update.js`, `js/qrcode.js`, `tools/dev-server.mjs`, `tools/shared.mjs` and `tests/shared.test.mjs`. What differs between the games goes in `js/game.js`.
+
+- After changing one, run `npm run shared -- copy` to copy it to Cribbage, then test, raise `VERSION` if players should have it, and commit in both. `npm test` fails while they differ.
+- `npm run shared` lists the differences. Copying replaces the other game's files, so check first that the newer change isn't over there.
+- Keep the files where they are. Browsers and GitHub hold on to old copies for some minutes after a push, so a page can briefly mix old and new files. `js/version.js` above all must not move: open copies look for it there.
+
 ## Publishing
 
 - Pushing to `main` updates the live site, <https://willyrk1.github.io/rackety/>, in about a minute. There is no build step.

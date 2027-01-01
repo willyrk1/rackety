@@ -1,13 +1,15 @@
+// Rackety and Cribbage each have a copy of this file. Keep them the same: `npm run shared`.
 // Local stand-in for GitHub Pages + Firebase: serves the site and mimics the small part of the
-// Realtime Database API the game uses, including the version checks from database.rules.json.
+// Realtime Database API the game uses, including the version checks from Rackety's database.rules.json.
 // Usage: npm run dev      Data is in memory only. The Admin password is "test".
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { KEY, NAME, DEV_PORT } from '../js/game.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const port = Number(process.env.PORT || 5178);
+const port = Number(process.env.PORT || DEV_PORT);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const rooms = {};
 const streams = {};
@@ -82,7 +84,8 @@ http.createServer(async (req, res) => {
     return db(req, res, url.slice(4).replace(/\.json$/, '').split('/'), searchParams.get('auth') === 'dev-admin').catch(() => res.writeHead(400).end());
   }
   if (url === '/config.js' && !process.env.LIVE) { // LIVE=1 uses the real database
-    return res.writeHead(200, { 'content-type': types['.js'] }).end("window.RACKETY_DB = location.origin + '/db'; window.RACKETY_AUTH = location.origin + '/auth'; window.RACKETY_API_KEY = 'dev';");
+    const set = `window.${KEY.toUpperCase()}`;
+    return res.writeHead(200, { 'content-type': types['.js'] }).end(`${set}_DB = location.origin + '/db'; ${set}_AUTH = location.origin + '/auth'; ${set}_API_KEY = 'dev';`);
   }
   const file = path.join(root, url === '/' ? 'index.html' : url);
   try {
@@ -90,6 +93,6 @@ http.createServer(async (req, res) => {
     const data = await readFile(file);
     res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(data);
   } catch { res.writeHead(404).end('Not found'); }
-}).listen(port, () => console.log(`Rackety dev server: http://localhost:${port}`));
+}).listen(port, () => console.log(`${NAME} dev server: http://localhost:${port}`));
 
 setInterval(() => { for (const c in streams) send(c, 'keep-alive', null); }, 30_000);

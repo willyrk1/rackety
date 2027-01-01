@@ -1,3 +1,4 @@
+// Rackety and Cribbage each have a copy of this file. Keep them the same: `npm run shared`.
 // Shared game storage on Firebase Realtime Database, using its plain REST + event-stream API.
 //
 // The whole game is one JSON string with a version number. The database rules only accept
@@ -6,7 +7,10 @@
 //
 // Each write also says which version of the site made it (`app`). The rules refuse one from an older version than
 // the game has already seen, so a copy that somebody left open can't undo what a newer one keeps track of.
+//
+// Both games keep their rooms side by side in one database.
 
+import { KEY, TELLS_LEAVING } from './game.js';
 import { VERSION } from './version.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,16 +19,18 @@ const ONLINE_WINDOW = 75_000;
 const SILENCE_LIMIT = 50_000; // the server sends a keep-alive every 30s
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so codes never spell anything
 
-export const dbUrl = () => (window.RACKETY_DB || '').trim().replace(/\/+$/, '');
+/** Something from config.js, such as RACKETY_DB. */
+const setting = (name) => window[`${KEY.toUpperCase()}_${name}`] || '';
+export const dbUrl = () => setting('DB').trim().replace(/\/+$/, '');
 export const cleanCode = (c) => (c || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
 const newCode = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(5)), (x) => LETTERS[x % LETTERS.length]).join('');
 
-async function request(path, method = 'GET', body, token) {
+async function request(path, method = 'GET', body, { token, keepalive = false } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 10_000);
   try {
-    const res = await fetch(`${dbUrl()}/${path}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`, { method, body, signal: ctl.signal, cache: 'no-store' });
+    const res = await fetch(`${dbUrl()}/${path}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`, { method, body, keepalive, signal: ctl.signal, cache: 'no-store' });
     if (res.ok) return { ok: true, data: await res.json() };
     if (res.status >= 500 || res.status === 429) throw new Error(`server ${res.status}`);
     return { ok: false, status: res.status };
@@ -43,7 +49,7 @@ export async function createRoom(state) {
     const plain = bare !== (i % 2 === 1);
     if ((await request(`rooms/${code}/game`, 'PUT', pack(1, state, plain))).ok) { bare = plain; return code; }
   }
-  throw new Error('The game server refused to start a game. Its rules may not be set up yet (README, step 1).');
+  throw new Error('The game server refused to start a game. Its rules may not be set up yet (see the README).');
 }
 
 /** The parts of a stored game that lists show. Anyone can write to a game, so its contents may be nonsense. */
@@ -65,14 +71,15 @@ export async function peekGame(code) {
 }
 
 // ---------- admin ----------
+// Only Rackety has the page for this. It lists both games.
 // The password is checked by Firebase Authentication, and the database rules only obey its token,
 // so nothing here needs to be secret. The email is just the name of that one account.
 const ADMIN_EMAIL = 'admin@rackety.example';
-export const adminReady = () => !!(dbUrl() && window.RACKETY_API_KEY);
+export const adminReady = () => !!(dbUrl() && setting('API_KEY'));
 
 async function authRequest(host, path, body) {
   try {
-    const res = await fetch(`${window.RACKETY_AUTH || `https://${host}.googleapis.com/v1`}/${path}?key=${encodeURIComponent(window.RACKETY_API_KEY)}`, {
+    const res = await fetch(`${setting('AUTH') || `https://${host}.googleapis.com/v1`}/${path}?key=${encodeURIComponent(setting('API_KEY'))}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
     });
     if (res.status >= 500) throw 0;
@@ -108,13 +115,13 @@ async function adminRequest(...args) {
 
 /** Every game, most recently used first. */
 export async function listGames(token) {
-  const rooms = (await adminRequest('rooms', 'GET', undefined, token)) || {};
+  const rooms = (await adminRequest('rooms', 'GET', undefined, { token })) || {};
   return Object.entries(rooms).filter(([code]) => /^[A-Z]{5}$/.test(code)).map(([code, r]) => (
     { code, ...summary(r), seen: Math.max(0, ...Object.values(r.presence || {})) }
   )).sort((a, b) => b.seen - a.seen);
 }
 
-export const setDeactivated = (token, code, closed) => adminRequest(`rooms/${code}/closed`, 'PUT', String(closed), token);
+export const setDeactivated = (token, code, closed) => adminRequest(`rooms/${code}/closed`, 'PUT', String(closed), { token });
 
 export class Room {
   constructor(code, onChange) {
@@ -131,7 +138,7 @@ export class Room {
     this.pid = null;
     this.retry = 0;
     this.wake = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') return this.leave();
       this.beat();
       this.open(); // phones silently kill streams while asleep, so always start a fresh one
     };
@@ -268,7 +275,13 @@ export class Room {
     } catch { /* the stream watchdog deals with outages */ }
   }
 
+  /** Says straight away that this screen was put down, in a game that wants to know. */
+  leave() {
+    if (TELLS_LEAVING && this.pid && !this.ended) request(`rooms/${this.code}/presence/${this.pid}-off`, 'PUT', '{".sv":"timestamp"}', { keepalive: true }).catch(() => {});
+  }
+
   isOnline(pid) {
+    if ((this.presence[pid + '-off'] || 0) > (this.presence[pid] || 0)) return false;
     return Date.now() + this.clockSkew - (this.presence[pid] || 0) < ONLINE_WINDOW;
   }
 }

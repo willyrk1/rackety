@@ -1,7 +1,9 @@
+// Rackety and Cribbage each have a copy of this file. Keep them the same: `npm run shared`.
 // Finds out whether the site has a newer copy of the game than this one, and fetches it.
+import { KEY, WORKER_FILES } from './game.js';
 import { VERSION } from './version.js';
 
-const TRIED = 'rackety.updated'; // the last time this tab updated, in case the new copy hadn't reached us yet
+const TRIED = `${KEY}.updated`; // the last time this tab updated, in case the new copy hadn't reached us yet
 let site = VERSION;
 
 /** The newest version we know of that this copy is behind, or 0. `game` is the version that last changed the game. */
@@ -22,7 +24,7 @@ export function justTried() {
 /** Reloads the page with fresh files. A plain reload can bring back the browser's own copies, up to 10 minutes old. */
 export async function update() {
   try { sessionStorage.setItem(TRIED, Date.now()); } catch { /* fine */ }
-  const files = new Set([location.pathname, ...['review-worker', 'solver', 'version'].map((f) => new URL(`./${f}.js`, import.meta.url).href)]);
+  const files = new Set([location.pathname, ...['version.js', ...WORKER_FILES].map((f) => new URL(`./${f}`, import.meta.url).href)]);
   for (const { name } of performance.getEntriesByType('resource')) if (/^[^?]+\.(js|css|svg)$/.test(name) && name.startsWith(location.origin)) files.add(name);
   const all = Promise.allSettled([...files].map(async (f) => (await fetch(f, { cache: 'reload' })).arrayBuffer()));
   await Promise.race([all, new Promise((r) => setTimeout(r, 10_000))]);
