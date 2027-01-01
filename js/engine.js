@@ -3,6 +3,9 @@
 
 import { startLog, record, finishedLog } from './history.js';
 
+/** Always the same as VERSION in version.js. Browsers can mix old and new files, and the game won't go on until these agree. */
+export const RULES = 2;
+
 export class RuleError extends Error {}
 
 export const COLORS = [

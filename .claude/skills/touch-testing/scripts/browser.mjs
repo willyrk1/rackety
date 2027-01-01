@@ -64,11 +64,19 @@ export async function open(shots) {
 function helpers(ws, port, shots) {
   const pending = new Map();
   let n = 0, round = 1;
-  ws.onmessage = ({ data }) => { const m = JSON.parse(data); pending.get(m.id)?.(m); pending.delete(m.id); };
+  ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.method === 'Fetch.requestPaused') return void stale(m.params); pending.get(m.id)?.(m); pending.delete(m.id); };
   const cmd = async (method, params = {}) => {
     const m = await new Promise((r) => { pending.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
     if (m.error) throw Error(`${method}: ${m.error.message}`);
     return m.result;
+  };
+  /** From now on the browser has an older copy of this file, `times` times over: as when it kept one. */
+  let oldCopies = 0;
+  const keepOld = async (file, times) => { oldCopies = times; await cmd('Fetch.enable', { patterns: [{ urlPattern: `*/js/${file}` }] }); };
+  const stale = async ({ requestId, request }) => {
+    if (oldCopies-- <= 0) return cmd('Fetch.continueRequest', { requestId });
+    const body = (await (await fetch(request.url)).text()).replace(/export const RULES = .*/, '');
+    await cmd('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/javascript' }], body: Buffer.from(body).toString('base64') });
   };
   /** Run code in the page. It is a function body, so `return` what you want back. */
   const js = async (code) => {
@@ -151,5 +159,5 @@ function helpers(ws, port, shots) {
       return js(`return !!document.querySelector('.logo')`).catch(() => false); // it can be between pages
     });
   };
-  return { cmd, js, shot, size, useTouch, touch, mouseDrag, box, at, ids, rack, groups, deal, start, eventually, clock, watch, settled };
+  return { cmd, keepOld, js, shot, size, useTouch, touch, mouseDrag, box, at, ids, rack, groups, deal, start, eventually, clock, watch, settled };
 }

@@ -22,6 +22,7 @@ Cribbage (`C:\Code\cribbage`, <https://github.com/willyrk1/cribbage>) is a siste
 ## Publishing
 
 - Pushing to `main` updates the live site, <https://willyrk1.github.io/rackety/>, in about a minute. There is no build step.
+- The version is in four places: `VERSION` in `js/version.js`, `RULES` in `js/engine.js` and `js/history.js`, and `mixed` in `js/app.js`. Change them together (`npm test` checks). A browser that kept an old file is caught by the difference; in Cribbage, old rules under a new number once lost a card.
 - Raise `VERSION` in `js/version.js` by 1 with every change players should have, above all to the rules or to what is stored in a game. That is what makes open copies ask to be updated. Never lower it: games remember the highest version that played in them and refuse older ones.
 - `database.rules.json` is only a copy. Pushing it changes nothing until the user pastes it into Firebase (Realtime Database → Rules → Publish), so tell them whenever it changes, and keep the site working with the old rules until then.
 - `tools/dev-server.mjs` imitates those rules by hand. Change both together. The real rules have no automated test.

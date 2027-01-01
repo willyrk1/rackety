@@ -431,6 +431,20 @@ const updates = async (b, ok) => {
   ok('says so if the new version has not arrived', /still on its way/.test(await text(open)), await text('#dialog'));
   await b.shot('update-waiting');
 
+  // The browser kept an older file: it is fetched again without asking, and nobody can play until it arrives.
+  const page = await b.js('return location.origin');
+  for (const file of ['engine.js', 'history.js']) {
+    await b.js('sessionStorage.clear()'); await b.keepOld(file, 1);
+    await b.cmd('Page.navigate', { url: `${page}/?${file}` });
+    ok(`an old ${file} left in the browser is replaced`, await b.eventually(() => b.js(`return (await import('/js/${file}')).RULES===${VERSION} && !!document.querySelector('.logo') && performance.getEntriesByType('navigation')[0].type==='reload'`).catch(() => false)));
+  }
+  await b.js('sessionStorage.clear()'); await b.keepOld('engine.js', 99);
+  await b.cmd('Page.navigate', { url: `${page}/?still` });
+  ok('or says so if it cannot be yet', await b.eventually(async () => /Almost there/.test(await text(open).catch(() => ''))));
+  await b.shot('update-mixed');
+  await b.keepOld('engine.js', 0); await b.js('sessionStorage.clear()'); await b.cmd('Page.navigate', { url: `${page}/?fine` });
+  await b.eventually(() => b.js(`return location.search==='?fine' && !!document.querySelector('.logo')`).catch(() => false));
+
   // Database rules from before versions existed refuse the extra field.
   await b.js(`location.hash=''`); await wait(400);
   await b.js(`const real=window.real||=window.fetch; window.fetch=(u,o)=>o?.method==='PUT'&&/"app":/.test(o.body)?Promise.resolve(new Response('{}',{status:401})):real(u,o)`);

@@ -5,6 +5,11 @@ import { pack } from './pack.js';
 import * as slack from './slack.js';
 import { finishedLog, turnsOf } from './history.js';
 import { newer, askSite, justTried, update } from './update.js';
+import * as H from './history.js';
+import { VERSION } from './version.js';
+
+/** A browser can have kept some older files. Old rules with a new version number can spoil a game, so nobody plays like that. */
+const mixed = [2, E.RULES, H.RULES].some((v) => v !== VERSION);
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
@@ -128,7 +133,7 @@ async function adminDo(work) {
 const refreshAdmin = () => adminDo(async () => { admin.games = await listGames(admin.token); });
 
 async function act(action) {
-  if (busy) return false;
+  if (busy || mixed) return false;
   busy = true;
   render();
   const at = room, t = state()?.t;
@@ -599,8 +604,16 @@ dialog.addEventListener('cancel', (e) => { if (updating()) e.preventDefault(); }
 // ---------- a newer version of the site ----------
 const updating = () => dialog.open && dialog.dataset.kind === 'update';
 
+let refetching = false;
+const canRemember = () => { try { sessionStorage.setItem('rackety.test', '1'); return true; } catch { return false; } };
+
 /** Asks somebody with an old copy of the game to update. An unfinished turn is remembered, so nothing is lost. */
 function offerUpdate(now = false) {
+  if (mixed && !updating() && !refetching) {
+    // Nothing to ask: this only fetches the files again. Without storage there is no telling whether that was just tried.
+    if (canRemember() && !justTried()) { refetching = true; return void update(); }
+    return show('<h2>Almost there</h2><p>Part of the new version is still on its way. Wait a minute, then tap the button. Your game is safe.</p><div class="stack"><button class="btn main" data-do="update">Try again</button></div>', 'update');
+  }
   if (!newer(room?.app) || updating() || room?.ended || busy || drag || replay) return;
   // Once somebody has moved with the newer version, this one can't. Until then it can wait for a quiet moment.
   const must = newer(room?.app) === room?.app;

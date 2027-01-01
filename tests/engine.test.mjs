@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as E from '../js/engine.js';
 
 const T = (c, n, copy = 0) => copy * 52 + c * 13 + n - 1;
@@ -128,4 +129,9 @@ test('random rounds always finish without losing a tile', () => {
     assert.equal(Object.values(s.scores).reduce((x, y) => x + y), 0);
     assert.ok(JSON.stringify(s).length < 8000);
   }
+});
+test("the four version numbers agree", () => {
+  const numbers = [["version.js", /VERSION = (\d+)/], ["engine.js", /RULES = (\d+)/], ["history.js", /RULES = (\d+)/], ["app.js", /mixed = \[(\d+),/]]
+    .map(([file, re]) => re.exec(readFileSync(new URL("../js/" + file, import.meta.url), "utf8"))?.[1]);
+  assert.equal(new Set(numbers).size, 1, numbers.join());
 });
